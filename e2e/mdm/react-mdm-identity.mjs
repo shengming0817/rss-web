@@ -46,7 +46,7 @@ export async function createProvider(page, { issuer, caFile }, profileClaim) {
   await editor
     .getByText('连接测试返回成功；仅证明列出的检查，不代表完整登录验收。', { exact: true })
     .waitFor()
-  await button(editor, '关闭').click()
+  await editor.locator('.ant-modal-close').click()
   await editor.waitFor({ state: 'hidden' })
   return provider
 }
