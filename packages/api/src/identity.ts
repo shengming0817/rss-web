@@ -1,7 +1,7 @@
 /** Identity browser transport. The only endpoint set over the network executor. */
 import axios from 'axios'
 import { execute } from './transport'
-import { clientError, identityWireFailure, protocolError } from './wire-error'
+import { clientError, identityWireFailure, protocolError, retryAfterSeconds } from './wire-error'
 import type { HttpTransport, NoContentRequest, RequestOptions, RssApiError } from './types'
 export type { HttpTransport, RssApiError, RequestOptions, NoContentRequest } from './types'
 export { isRssApiError } from './wire-error'
@@ -41,16 +41,13 @@ export function decodeIdentityError(
   )
     return protocolError(status)
   if (status === 429) {
-    if (typeof retryAfter !== 'string' || !/^\d+$/.test(retryAfter.trim()))
-      return protocolError(status)
-    const seconds = Number(retryAfter.trim())
-    if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 4_294_967_295)
-      return protocolError(status)
+    const seconds = retryAfterSeconds(retryAfter)
+    if (seconds === undefined) return protocolError(status)
     return identityWireFailure(status, v['code'], seconds)
   }
   return identityWireFailure(status, v['code'])
 }
-export function createIdentityTransport(): HttpTransport {
+export function createIdentityTransport(decodeError = decodeIdentityError): HttpTransport {
   const instance = axios.create({ baseURL: '' })
   return {
     async request(options: NoContentRequest | RequestOptions<unknown>) {
@@ -64,7 +61,7 @@ export function createIdentityTransport(): HttpTransport {
       const headers = Object.keys(options.headers ?? {}).map((v) => v.toLowerCase())
       if (headers.some((v) => !['x-identity-request', 'x-csrf-token'].includes(v)))
         throw clientError()
-      return execute(instance, 30_000, options, decodeIdentityError)
+      return execute(instance, 30_000, options, decodeError)
     },
   } as HttpTransport
 }

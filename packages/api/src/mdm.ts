@@ -1,8 +1,13 @@
 /** MDM browser protocol policy over the shared HTTP executor. No retries. */
 import { errorResponses } from './generated/mdm/errors'
-import { decodeIdentityError } from './identity'
+import { createIdentityTransport, decodeIdentityError } from './identity'
 import { createMdmHttpTransport } from './mdm-http'
-import { identityWireFailure, agentWireFailure, protocolError } from './wire-error'
+import {
+  identityWireFailure,
+  agentWireFailure,
+  protocolError,
+  retryAfterSeconds,
+} from './wire-error'
 import type { HttpTransport, RssApiError } from './types'
 export type {
   BinaryResponse,
@@ -12,9 +17,9 @@ export type {
   RssApiError,
 } from './types'
 export { isRssApiError } from './wire-error'
-export function decodeMdmError(status: number, value: unknown): RssApiError {
+export function decodeMdmError(status: number, value: unknown, retryAfter?: unknown): RssApiError {
   if (status === 413) return identityWireFailure(413, 'request_too_large')
-  const identity = decodeIdentityError(status, value)
+  const identity = decodeIdentityError(status, value, retryAfter)
   if (identity.cause === 'wire') return identity
   if (
     !value ||
@@ -25,6 +30,12 @@ export function decodeMdmError(status: number, value: unknown): RssApiError {
     return protocolError(status)
   const code = Reflect.get(value, 'code')
   if (typeof code !== 'string') return protocolError(status)
+  if (status === 429) {
+    const seconds = retryAfterSeconds(retryAfter)
+    return seconds === undefined
+      ? protocolError(status)
+      : identityWireFailure(status, code, seconds)
+  }
   const issuance = Reflect.get(value, 'issuanceId')
   return typeof issuance === 'string'
     ? agentWireFailure(status, code, issuance)
@@ -32,6 +43,10 @@ export function decodeMdmError(status: number, value: unknown): RssApiError {
 }
 export function createMdmTransport(): HttpTransport {
   return createMdmHttpTransport(decodeMdmError)
+}
+
+export function createMdmIdentityTransport(): HttpTransport {
+  return createIdentityTransport(decodeMdmError)
 }
 
 export { loadMdmHostConfig, mdmTenantFromPath, type MdmHostConfig } from './mdm-host'

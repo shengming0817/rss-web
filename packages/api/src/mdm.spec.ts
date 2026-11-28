@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import axios from 'axios'
 import AxiosMockAdapter from 'axios-mock-adapter'
-import { createMdmTransport, decodeMdmError } from './mdm'
+import { createMdmIdentityTransport, createMdmTransport, decodeMdmError } from './mdm'
 import {
   postApiV1TenantsByTenantGroupsById,
   getApiV1TenantsByTenantPoliciesByPolicyAssignments,
@@ -23,6 +23,37 @@ it('accepts product and embedded authentication errors without exposing server d
     'protocol',
   )
   expect(decodeMdmError(401, { code: 'permission_denied' }).cause).toBe('wire')
+})
+
+it('keeps gateway deadlines and unknown settlement on the MDM identity transport', async () => {
+  const instance = axios.create()
+  const mock = new AxiosMockAdapter(instance)
+  const create = vi.spyOn(axios, 'create').mockReturnValueOnce(instance)
+  const transport = createMdmIdentityTransport()
+  create.mockRestore()
+  const refresh = () =>
+    transport.request({
+      method: 'POST',
+      path: '/api/v1/identity/tenants/{tenant}/session/refresh',
+      pathParams: { tenant: '11111111-1111-4111-8111-111111111111' },
+      successStatus: 200,
+      decode: (value) => value,
+    })
+  try {
+    mock.onPost().replyOnce(429, { code: 'request_limited' }, { 'Retry-After': '3' })
+    await expect(refresh()).rejects.toMatchObject({
+      cause: 'wire',
+      code: 'request_limited',
+      retryAfterSeconds: 3,
+    })
+    mock.onPost().replyOnce(429, { code: 'request_limited' })
+    await expect(refresh()).rejects.toMatchObject({ cause: 'protocol', status: 429 })
+    mock.onPost().replyOnce(503, { code: 'operation_unknown' })
+    await expect(refresh()).rejects.toMatchObject({ cause: 'wire', code: 'operation_unknown' })
+    expect(mock.history.post).toHaveLength(3)
+  } finally {
+    mock.restore()
+  }
 })
 
 it('decodes the current Agent pause envelope without classifying a rejected create as unknown', () => {

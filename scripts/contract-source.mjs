@@ -1,6 +1,19 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 
+export const mdmContractCommand = [
+  'cargo',
+  'run',
+  '--quiet',
+  '--locked',
+  '-p',
+  'rss-mdm-app',
+  '--bin',
+  'rss-mdm',
+  '--',
+  'http-contract',
+]
+
 export async function readContractPin(root = new URL('../', import.meta.url)) {
   const source = JSON.parse(await readFile(new URL('contracts/mdm/source.json', root), 'utf8'))
   if (
@@ -11,8 +24,7 @@ export async function readContractPin(root = new URL('../', import.meta.url)) {
     source.repository !== 'https://dev.azure.com/shengming0923/rss/_git/rss-mdm' ||
     !/^[a-f0-9]{40}$/.test(source.revision) ||
     !/^[a-f0-9]{64}$/.test(source.sha256) ||
-    source.generator !==
-      'python3 hack/http_contract_artifact.py --output artifacts/http-contract/http-v1.json'
+    source.generator !== mdmContractCommand.join(' ')
   )
     throw new Error('Invalid fixed MDM source')
   return source

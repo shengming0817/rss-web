@@ -1,12 +1,12 @@
 import { Buffer } from 'node:buffer'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rename, rm } from 'node:fs/promises'
+import { mkdtemp, open, readFile, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { executeBounded } from '../e2e/identity/process.mjs'
-import { contractSha256, readContractPin } from './contract-source.mjs'
+import { contractSha256, mdmContractCommand, readContractPin } from './contract-source.mjs'
 
 const git = '/usr/bin/git'
 const source = await readContractPin()
@@ -54,14 +54,14 @@ if (!cached || contractSha256(cached) !== source.sha256) {
   const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
   for (const signal of signals) process.on(signal, interrupt)
 
-  async function run(command, args, { childEnv = env, timeoutMs = 180_000, build = false } = {}) {
+  async function run(command, args, { childEnv = env, timeoutMs = 180_000, output } = {}) {
     if (interrupted) throw new Error('MDM contract preparation interrupted')
     const result = await executeBounded(command, args, {
       cwd: checkout,
       env: childEnv,
       timeoutMs,
       graceMs: 10_000,
-      stdio: ['ignore', 'inherit', build ? 'inherit' : 'pipe'],
+      stdio: ['ignore', output ?? 'inherit', output === undefined ? 'pipe' : 'inherit'],
       onChild: (_child, stop) => {
         terminate = stop
       },
@@ -70,7 +70,7 @@ if (!cached || contractSha256(cached) !== source.sha256) {
       },
     })
     // A killed build supervisor cannot confirm cleanup of its separate Cargo group.
-    if (build && result.signal) {
+    if (output !== undefined && result.signal) {
       cleanupConfirmed = false
       throw new Error(`MDM export cleanup could not be confirmed. Checkout retained at ${checkout}`)
     }
@@ -91,19 +91,16 @@ if (!cached || contractSha256(cached) !== source.sha256) {
     )
     await run(git, ['checkout', '--quiet', '--detach', source.revision])
     if (pat) await run('cargo', ['fetch', '--locked'], { childEnv: fetchEnv, timeoutMs: 600_000 })
-    await run(
-      'python3',
-      [
-        'hack/build_run.py',
-        '--',
-        'python3',
-        'hack/http_contract_artifact.py',
-        '--output',
-        'http-v1.json',
-      ],
-      { timeoutMs: 1_200_000, build: true },
-    )
     const exported = join(checkout, 'http-v1.json')
+    const output = await open(exported, 'wx')
+    try {
+      await run('python3', ['hack/build_run.py', '--', ...mdmContractCommand], {
+        timeoutMs: 1_200_000,
+        output: output.fd,
+      })
+    } finally {
+      await output.close()
+    }
     if (contractSha256(await readFile(exported)) !== source.sha256)
       throw new Error(`Exported MDM contract at ${source.revision} differs from its pin`)
     const active = await readContractPin()

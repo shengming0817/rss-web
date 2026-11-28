@@ -2,6 +2,80 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { realBrowser } from './react-mdm-browser.mjs'
+import { createProvider, signInWithProvider } from './react-mdm-identity.mjs'
+
+async function acceptIdentity(run) {
+  const { fixture, origin, checks } = run
+  const tenant = '/tenants/' + fixture.tenant
+  const identity = '/api/v1/identity' + tenant
+  const cookieName = '__Host-identity-session'
+  const local = await run.page()
+  run.step('fixed-host-login')
+  await run.login(local)
+  const cookies = await local.context().cookies(origin)
+  const session = cookies.find((cookie) => cookie.name === cookieName)
+  assert.ok(
+    session?.httpOnly && session.secure && session.path === '/' && session.sameSite === 'Lax',
+  )
+
+  run.step('fixed-host-restore-and-rotate')
+  const restored = await run.page()
+  await restored.context().addCookies([session])
+  const before = await run.response(restored, 'GET', identity + '/session', () =>
+    run.nav(restored, '/security', '安全设置'),
+  )
+  assert.equal(run.count(restored, 'POST', identity + '/login'), 0)
+  assert.equal(await before.request().headerValue('x-csrf-token'), null)
+  const oldCsrf = (await before.json()).csrfToken
+  const refresh = await run.response(restored, 'POST', identity + '/session/refresh', () =>
+    restored.getByRole('button', { name: '刷新会话', exact: true }).click(),
+  )
+  assert.equal(await refresh.request().headerValue('origin'), origin)
+  assert.ok((await refresh.request().headerValue('x-csrf-token')) === oldCsrf)
+  const newCsrf = (await refresh.json()).csrfToken
+  assert.ok(typeof newCsrf === 'string' && newCsrf !== oldCsrf)
+  const stale = await local.request.get(origin + identity + '/session')
+  assert.equal(stale.status(), 401)
+  await stale.dispose()
+  checks.push('fixed-mdm-cookie-only-restore-and-refresh')
+
+  run.step('fixed-host-account-and-provider')
+  await run.nav(restored, '/identity', '账户与身份来源')
+  await restored.getByRole('button', { name: '创建本地账户', exact: true }).click()
+  const account = restored.getByRole('dialog', { name: '创建本地账户', exact: true })
+  await account.getByLabel('本地登录名', { exact: true }).fill('candidate-reader')
+  await account.getByLabel('密码', { exact: true }).fill('Disposable-' + randomUUID())
+  const created = await run.response(
+    restored,
+    'POST',
+    identity + '/accounts',
+    () => account.getByRole('button', { name: '创建账户', exact: true }).click(),
+    201,
+  )
+  assert.ok((await created.request().headerValue('x-csrf-token')) === newCsrf)
+  await account.waitFor({ state: 'hidden' })
+  await createProvider(restored, fixture)
+  checks.push('fixed-mdm-account-and-provider-management')
+
+  run.step('fixed-host-oidc-and-logout')
+  const federated = await run.page()
+  await signInWithProvider(federated, origin, fixture.tenant, fixture.issuer)
+  await federated.getByRole('heading', { name: /^(工作台|租户初始化)$/ }).waitFor()
+  assert.equal(run.count(federated, 'GET', '/api/v1/identity/oidc/callback'), 1)
+  assert.ok(run.count(federated, 'GET', identity + '/session') >= 1)
+  await run.response(
+    federated,
+    'POST',
+    identity + '/session/logout',
+    () => federated.getByRole('button', { name: '退出登录', exact: true }).click(),
+    204,
+  )
+  await federated.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor()
+  const revoked = await federated.request.get(origin + identity + '/session')
+  assert.equal(revoked.status(), 401)
+  await revoked.dispose()
+  checks.push('fixed-mdm-real-keycloak-callback-and-logout')
+}
 
 async function holdRead(page, url) {
   const received = Promise.withResolvers()
@@ -35,6 +109,7 @@ const run = await realBrowser('MDM_SHARED_BROWSER_FIXTURE', 'react-shared-tenant
 let failure
 try {
   const { fixture, origin, checks } = run
+  await acceptIdentity(run)
   const a = await run.page(),
     manager = await run.page()
   const path = (tenant) => '/tenants/' + tenant
