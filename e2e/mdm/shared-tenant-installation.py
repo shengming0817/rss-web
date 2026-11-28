@@ -35,7 +35,6 @@ RECOVERY = BACKEND / 'artifacts/dev-environment' / (
 )
 MARKER = RECOVERY / 'owner.json'
 BROWSER_OWNER_ENV = 'RSS_WEB_MDM_BROWSER_OWNER'
-CHROMIUM_GROUP = 'chromium.group'
 
 
 def publish_private(path, value):
@@ -108,8 +107,7 @@ def cleanup():
             or not re.fullmatch(r'mdm-web-shared-[0-9a-f]{12}', project)
             or root != Path(tempfile.gettempdir()) / ('rss-web-shared-' + project[-12:])):
         raise RuntimeError('foreign Compose owner')
-    if value['boot'] == boot_identity():
-        stop_browser(project, root / CHROMIUM_GROUP)
+    stop_browser(project)
     if (root / '.env').exists():
         owner = open_installation(root, project)
         ports = root / 'gateway-ports.compose.yaml'
@@ -130,19 +128,11 @@ def cleanup():
     MARKER.unlink()
 
 
-def boot_identity():
-    if sys.platform == 'darwin':
-        value = subprocess.check_output(['sysctl', '-n', 'kern.boottime'], text=True, timeout=10)
-        return value.partition('}')[0]
-    return Path('/proc/sys/kernel/random/boot_id').read_text().strip()
-
-
-def browser_groups(project, record):
-    env = {**os.environ, 'LC_ALL': 'C', 'TZ': 'UTC'}
+def browser_groups(project):
     # Both BSD and procps ps append the process environment to command with BSD e.
     commands = subprocess.check_output(
         ['ps', 'eww', '-U', str(os.getuid()), '-o', 'pgid=', '-o', 'state=', '-o', 'command='],
-        env=env, text=True, errors='replace', timeout=10,
+        text=True, errors='replace', timeout=10,
     )
     owner = re.compile(r'(?<!\S)' + re.escape(f'{BROWSER_OWNER_ENV}={project}') + r'(?!\S)')
     live, owned = set(), set()
@@ -156,36 +146,30 @@ def browser_groups(project, record):
         live.add(group)
         if owner.search(fields[2]):
             owned.add(group)
-    if record.exists():
-        group_text, started = record.read_text().splitlines()
-        group = int(group_text)
-        if group in live:
-            leader = subprocess.run(['ps', '-p', group_text, '-o', 'lstart='],
-                                    env=env, capture_output=True, text=True, timeout=10)
-            if leader.returncode not in (0, 1) or leader.stderr:
-                raise RuntimeError('Chromium session identity unavailable')
-            # The kernel retains the session ID while orphaned members still hold it.
-            if leader.returncode == 1 or leader.stdout.strip() == started:
-                owned.add(group)
     return live, owned
 
 
-def stop_browser(project, record):
+def stop_browser(project):
     # Verify all live group members, including Chromium helpers with a stripped environment.
     groups = set()
 
-    def stopped():
-        live, owned = browser_groups(project, record)
+    def update_groups():
+        live, owned = browser_groups(project)
         groups.intersection_update(live)
         groups.update(owned)
         if os.getpgrp() in groups:
             raise ValueError('browser shares the cleanup process group')
+        return owned
+
+    def stopped():
+        update_groups()
         return not groups
 
     for item in (signal.SIGTERM, signal.SIGKILL):
-        if stopped():
+        owned = update_groups()
+        if not groups:
             return
-        for group in groups:
+        for group in owned:
             try:
                 os.killpg(group, item)
             except ProcessLookupError:
@@ -307,9 +291,7 @@ def run_browser(owner, origin, inputs, first, host, keycloak):
         **idp,
     ))
     before = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
-    record = owner.root / CHROMIUM_GROUP
-    env = {**os.environ, 'MDM_SHARED_BROWSER_FIXTURE': str(fixture), BROWSER_OWNER_ENV: owner.project,
-           'RSS_WEB_MDM_CHROMIUM_GROUP': str(record)}
+    env = {**os.environ, 'MDM_SHARED_BROWSER_FIXTURE': str(fixture), BROWSER_OWNER_ENV: owner.project}
     # A detached browser must not hold the backend lease needed by independent cleanup.
     env.pop(LEASE_ENV, None)
     process = subprocess.Popen(
@@ -325,7 +307,7 @@ def run_browser(owner, origin, inputs, first, host, keycloak):
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                stop_browser(owner.project, record)
+                stop_browser(owner.project)
                 process.wait(timeout=5)
     after = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
     if before != after:
@@ -349,7 +331,7 @@ def install():
     RECOVERY.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         root.mkdir(mode=0o700)
-        publish_private(MARKER, dict(web=str(WEB), root=str(root), project=project, boot=boot_identity()))
+        publish_private(MARKER, dict(web=str(WEB), root=str(root), project=project))
     finally:
         if not MARKER.exists() and root.exists():
             root.rmdir()
