@@ -78,6 +78,25 @@ def report_readiness(owner, browser):
         print(json.dumps(dict(phase='readiness-response', classification=type(error).__name__)), flush=True)
 
 
+def initialize(owner):
+    result = subprocess.run(
+        [*owner.prefix, 'run', '--rm', '-T', 'init'], capture_output=True, text=True, timeout=600,
+    )
+    if result.returncode:
+        output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', result.stdout + '\n' + result.stderr)
+        categories = re.findall(
+            r'^(?:installation: [a-z_]+|[a-z_]+(?:\.[a-z_]+)+: [a-z_ ]+|[A-Za-z]+Error: [A-Za-z_ ]+)',
+            output, re.MULTILINE | re.IGNORECASE,
+        )
+        docker_failure = next((message for message in (
+            'dependency failed to start', 'address already in use', 'Error response from daemon',
+            'permission denied', 'container is unhealthy', 'cannot assign requested address',
+        ) if message in output), None)
+        print(json.dumps(dict(phase='candidate-init', categories=categories, dockerFailure=docker_failure,
+                              exitCode=result.returncode)), flush=True)
+        raise RuntimeError('candidate initialization failed')
+
+
 def cleanup():
     if not MARKER.exists():
         return
@@ -135,7 +154,7 @@ def configure_oidc(owner, origin, tenant, issuer, address):
 def start_keycloak(owner, origin, image):
     directory = owner.root / 'keycloak'
     directory.mkdir(mode=0o700)
-    hostname = 'idp.example.test'
+    hostname = 'idp.localhost'
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
@@ -290,7 +309,7 @@ def install():
         MDM_SERVER_IMAGE=image_identity(manifest['image'])['id'],
         MDM_INSTALLER_IMAGE=image_identity(manifest['installer']['image'])['id'],
         MDM_WEB_IMAGE=ui['id'], MDM_INPUT_DIRECTORY=str(inputs),
-        MDM_PRODUCT_ORIGIN=origin, MDM_PG_MAX_CONNECTIONS=160,
+        MDM_PRODUCT_ORIGIN=origin,
         MDM_GATEWAY_BIND_IP='127.0.0.1', **network.allocate(),
     )
     publish_private(root / '.env', ''.join(f'{key}={value}\n' for key, value in values.items()))
@@ -303,7 +322,7 @@ def install():
         if services[service]['image'] != values[f'MDM_{key}_IMAGE']:
             raise RuntimeError('Compose image differs from fixed input: ' + service)
     owner.compose('up', '-d', 'postgres')
-    owner.compose('run', '--rm', 'init')
+    initialize(owner)
     exported = owner.read('/var/lib/rss-mdm/runtime/gateway/gateway-ports.compose.yaml')
     owner.ports_file = root / 'gateway-ports.compose.yaml'
     publish_private(owner.ports_file, exported)

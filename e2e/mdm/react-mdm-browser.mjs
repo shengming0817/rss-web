@@ -156,8 +156,11 @@ export async function realBrowser(fixtureVariable, journey, launch) {
         pageErrors: errors,
         csp,
         failure: error?.name,
-        failureLocation: error?.stack?.match(/react-[a-z-]+-browser\.mjs:\d+:\d+/)?.[0],
+        failureLocation: error?.stack?.match(
+          /react-[a-z-]+-(?:browser|identity)\.mjs:\d+:\d+/,
+        )?.[0],
         failureOperation: error?.message?.match(/^((?:locator|page)\.[A-Za-z]+)/)?.[1],
+        network: error?.message?.match(/\bnet::[A-Z_]+/)?.[0],
         strictLocator: error?.message?.includes('strict mode violation') ?? false,
       }),
     )

@@ -111,7 +111,7 @@ async function holdRead(page, url) {
 
 const run = await realBrowser('MDM_SHARED_BROWSER_FIXTURE', 'react-shared-tenant', {
   ignoreDefaultArgs: ['--disable-back-forward-cache'],
-  args: ['--host-resolver-rules=MAP idp.example.test 127.0.0.1'],
+  args: ['--no-proxy-server'],
 })
 let failure
 try {
