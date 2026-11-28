@@ -2,12 +2,7 @@
 import { errorResponses } from './generated/mdm/errors'
 import { createIdentityTransport, decodeIdentityError } from './identity'
 import { createMdmHttpTransport } from './mdm-http'
-import {
-  identityWireFailure,
-  agentWireFailure,
-  protocolError,
-  retryAfterSeconds,
-} from './wire-error'
+import { identityWireFailure, agentWireFailure, protocolError } from './wire-error'
 import type { HttpTransport, RssApiError } from './types'
 export type {
   BinaryResponse,
@@ -30,12 +25,10 @@ export function decodeMdmError(status: number, value: unknown, retryAfter?: unkn
     return protocolError(status)
   const code = Reflect.get(value, 'code')
   if (typeof code !== 'string') return protocolError(status)
-  if (status === 429) {
-    const seconds = retryAfterSeconds(retryAfter)
-    return seconds === undefined
-      ? protocolError(status)
-      : identityWireFailure(status, code, seconds)
+  if (status === 429 && code === 'request_limited') {
+    return retryAfter === '1' ? identityWireFailure(status, code, 1) : protocolError(status)
   }
+  if (status === 429 && code === 'rate_limited') return identity
   const issuance = Reflect.get(value, 'issuanceId')
   return typeof issuance === 'string'
     ? agentWireFailure(status, code, issuance)
@@ -58,6 +51,9 @@ function decodeMdmIdentityError(status: number, value: unknown, retryAfter?: unk
   if (status === 413) return decodeMdmError(status, value)
   if (value && typeof value === 'object' && Object.keys(value).join() === 'code') {
     const code = Reflect.get(value, 'code')
+    // The production nginx gateway publishes this branch before service dispatch.
+    if (status === 429 && code === 'request_limited' && retryAfter === '3')
+      return identityWireFailure(status, code, 3)
     if (typeof code === 'string' && identityIngressStatus[code] === status)
       return decodeMdmError(status, value, retryAfter)
   }

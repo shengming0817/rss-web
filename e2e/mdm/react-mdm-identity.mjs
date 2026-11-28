@@ -16,11 +16,12 @@ export async function createProvider(page, { issuer, caFile, clientSecret }, pro
   if (profileClaim)
     await editor.getByLabel('资料扩展声明根（可留空）', { exact: true }).fill(profileClaim)
   await editor.getByLabel('即时创建联合主体', { exact: true }).click()
-  const created = page.waitForResponse(
-    (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/providers'),
-  )
-  await button(editor, '创建 Provider').click()
-  const response = await created
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/providers'),
+    ),
+    button(editor, '创建 Provider').click(),
+  ])
   assert.equal(response.status(), 201)
   const provider = await response.json()
   await editor.waitFor({ state: 'hidden' })
@@ -53,16 +54,19 @@ export async function createProvider(page, { issuer, caFile, clientSecret }, pro
 
 export async function signInWithProvider(page, origin, tenant, { issuer, idpPassword }) {
   await page.goto(`${origin}/tenants/${tenant}/login`)
-  await page.getByRole('button', { name: issuer }).click()
-  await page.waitForURL((url) => url.origin === new URL(issuer).origin)
+  await Promise.all([
+    page.waitForURL((url) => url.origin === new URL(issuer).origin),
+    page.getByRole('button', { name: issuer }).click(),
+  ])
   await page.locator('#username').fill('alice')
   await page.locator('#password').fill(idpPassword)
-  const callback = page.waitForResponse((response) => {
-    const url = new URL(response.url())
-    return url.origin === origin && url.pathname === '/api/v1/identity/oidc/callback'
-  })
-  await page.locator('#kc-login').click()
-  const redirected = await callback
+  const [redirected] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.origin === origin && url.pathname === '/api/v1/identity/oidc/callback'
+    }),
+    page.locator('#kc-login').click(),
+  ])
   assert.equal(redirected.status(), 303)
   assert.equal(await redirected.headerValue('cache-control'), 'no-store')
   assert.equal(await redirected.headerValue('referrer-policy'), 'no-referrer')

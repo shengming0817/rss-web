@@ -102,8 +102,11 @@ def cleanup():
         return
     value = json.loads(MARKER.read_text())
     root, project = Path(value['root']), value['project']
-    if value['web'] != str(WEB) or not root.name.startswith('rss-web-shared-') or not re.fullmatch(r'mdm-web-shared-[0-9a-f]{12}', project):
+    if (value['web'] != str(WEB)
+            or not re.fullmatch(r'mdm-web-shared-[0-9a-f]{12}', project)
+            or root != Path(tempfile.gettempdir()) / ('rss-web-shared-' + project[-12:])):
         raise RuntimeError('foreign Compose owner')
+    stop_browser(project)
     if (root / '.env').exists():
         owner = open_installation(root, project)
         ports = root / 'gateway-ports.compose.yaml'
@@ -121,9 +124,37 @@ def cleanup():
             raise RuntimeError('Compose cleanup unconfirmed')
     if root.exists():
         shutil.rmtree(root)
-    if value.get('browserCleanupUnconfirmed'):
-        raise RuntimeError('Chromium cleanup unconfirmed')
     MARKER.unlink()
+
+
+def browser_owner(project):
+    return '--rss-web-fixture-owner=' + project
+
+
+def browser_processes(project):
+    commands = subprocess.check_output(['ps', '-A', '-ww', '-o', 'pid=', '-o', 'command='],
+                                       text=True, timeout=10)
+    owner = re.compile(r'(?<!\S)' + re.escape(browser_owner(project)) + r'(?!\S)')
+    return [int(line.split(maxsplit=1)[0]) for line in commands.splitlines() if owner.search(line)]
+
+
+def stop_browser(project):
+    # The Node runner and the independently launched Chromium carry the same owner.
+    for item in (signal.SIGTERM, signal.SIGKILL):
+        for pid in browser_processes(project):
+            try:
+                if os.getpgid(pid) == pid:
+                    os.killpg(pid, item)
+                else:
+                    os.kill(pid, item)
+            except ProcessLookupError:
+                continue
+        try:
+            until(lambda: not browser_processes(project), seconds=5)
+            return
+        except RuntimeError:
+            continue
+    raise RuntimeError('Chromium cleanup unconfirmed')
 
 
 def configure_oidc(owner, origin, tenant, issuer, address):
@@ -236,7 +267,7 @@ def run_browser(owner, origin, inputs, first, host, keycloak):
     ))
     before = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
     process = subprocess.Popen(
-        ['node', str(WEB / 'e2e/mdm/react-shared-tenant-browser.mjs')],
+        ['node', str(WEB / 'e2e/mdm/react-shared-tenant-browser.mjs'), browser_owner(owner.project)],
         cwd=WEB,
         env={**os.environ, 'MDM_SHARED_BROWSER_FIXTURE': str(fixture)}, pass_fds=lease_fds(),
     )
@@ -249,9 +280,7 @@ def run_browser(owner, origin, inputs, first, host, keycloak):
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
-                marker = json.loads(MARKER.read_text())
-                publish_private(MARKER, {**marker, 'browserCleanupUnconfirmed': True})
-                process.kill()
+                stop_browser(owner.project)
                 process.wait(timeout=5)
     after = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
     if before != after:

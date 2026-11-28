@@ -40,22 +40,38 @@ it('keeps gateway deadlines and unknown settlement on the MDM identity transport
       decode: (value) => value,
     })
   try {
-    mock.onPost().replyOnce(429, { code: 'request_limited' }, { 'Retry-After': '3' })
+    mock.onPost().replyOnce(429, { code: 'request_limited' }, { 'Retry-After': '1' })
     await expect(refresh()).rejects.toMatchObject({
       cause: 'wire',
       code: 'request_limited',
-      retryAfterSeconds: 3,
+      retryAfterSeconds: 1,
     })
+    mock.onPost().replyOnce(429, { code: 'request_limited' }, { 'Retry-After': '3' })
+    await expect(refresh()).rejects.toMatchObject({ cause: 'wire', retryAfterSeconds: 3 })
     mock.onPost().replyOnce(429, { code: 'request_limited' })
     await expect(refresh()).rejects.toMatchObject({ cause: 'protocol', status: 429 })
     mock.onPost().replyOnce(503, { code: 'identity_unavailable' })
     await expect(refresh()).rejects.toMatchObject({ cause: 'wire', code: 'identity_unavailable' })
+    mock.onPost().replyOnce(504, { code: 'request_deadline' })
+    await expect(refresh()).rejects.toMatchObject({ cause: 'wire', code: 'request_deadline' })
     mock.onPost().replyOnce(409, { code: 'enrollment_paused', issuanceId: null })
     await expect(refresh()).rejects.toMatchObject({ cause: 'protocol', status: 409 })
-    expect(mock.history.post).toHaveLength(4)
+    expect(mock.history.post).toHaveLength(6)
   } finally {
     mock.restore()
   }
+})
+
+it('distinguishes registration quotas from the service and nginx request limits', () => {
+  const limited = { code: 'request_limited' }
+  expect(decodeMdmError(429, { code: 'registration_limit' })).toMatchObject({
+    cause: 'wire',
+    code: 'registration_limit',
+  })
+  expect(decodeMdmError(429, limited, '1').retryAfterSeconds).toBe(1)
+  expect(decodeMdmError(429, limited, '3').cause).toBe('protocol')
+  expect(decodeMdmError(429, limited, '2').cause).toBe('protocol')
+  expect(decodeMdmError(429, { code: 'rate_limited' }, '31').retryAfterSeconds).toBe(31)
 })
 
 it('decodes the current Agent pause envelope without classifying a rejected create as unknown', () => {

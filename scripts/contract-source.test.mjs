@@ -81,7 +81,10 @@ test('uses mounted MDM identity routes and their browser credential requirements
       .sort(),
     [[], ['connection'], ['set-cookie']],
   )
-  assert.ok(callback.responses.find((response) => response.status === 429)?.headers['retry-after'])
+  const retryAfter = callback.responses.find((response) => response.status === 429)?.headers[
+    'retry-after'
+  ]
+  assert.equal(document.schemas[retryAfter?.schemaId]?.const, '1')
 })
 test('rejects invalid provenance or a snapshot that differs from its pin', async () => {
   for (const replacement of [

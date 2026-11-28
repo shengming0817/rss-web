@@ -1,7 +1,7 @@
 /** Identity browser transport. The only endpoint set over the network executor. */
 import axios from 'axios'
 import { execute } from './transport'
-import { clientError, identityWireFailure, protocolError, retryAfterSeconds } from './wire-error'
+import { clientError, identityWireFailure, protocolError } from './wire-error'
 import type { HttpTransport, NoContentRequest, RequestOptions, RssApiError } from './types'
 export type { HttpTransport, RssApiError, RequestOptions, NoContentRequest } from './types'
 export { isRssApiError } from './wire-error'
@@ -41,8 +41,11 @@ export function decodeIdentityError(
   )
     return protocolError(status)
   if (status === 429) {
-    const seconds = retryAfterSeconds(retryAfter)
-    if (seconds === undefined) return protocolError(status)
+    if (typeof retryAfter !== 'string' || !/^\d+$/.test(retryAfter.trim()))
+      return protocolError(status)
+    const seconds = Number(retryAfter.trim())
+    if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > 4_294_967_295)
+      return protocolError(status)
     return identityWireFailure(status, v['code'], seconds)
   }
   return identityWireFailure(status, v['code'])

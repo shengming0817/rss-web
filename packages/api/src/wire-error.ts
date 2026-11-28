@@ -38,14 +38,6 @@ export function timeoutError(): RssApiError {
 export function networkError(): RssApiError {
   return new RssApiErrorImpl('network', 'NETWORK_ERROR')
 }
-export function retryAfterSeconds(value: unknown): number | undefined {
-  if (typeof value !== 'string' || !/^\d+$/.test(value.trim())) return undefined
-  const seconds = Number(value.trim())
-  return Number.isSafeInteger(seconds) && seconds >= 1 && seconds <= 4_294_967_295
-    ? seconds
-    : undefined
-}
-
 export function identityWireFailure(
   status: number,
   code: string,

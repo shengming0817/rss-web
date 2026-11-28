@@ -305,19 +305,44 @@ it('preserves same-tenant authority and expiry after a rate limited login', asyn
   await expect(owner.login(other, 'member', 'password')).rejects.toBe('429')
   expect(owner.getSnapshot()).toMatchObject({ status: 'anonymous', identity: null })
 })
-it('degrades transient navigation failures but rejects malformed context', async () => {
+it.each(['network', '429', '504'])(
+  'degrades navigation failure %s but rejects malformed context',
+  async (error) => {
+    const { owner, port } = fixture()
+    vi.mocked(port.context).mockRejectedValueOnce(error)
+    await owner.check(tenant)
+    expect(owner.getSnapshot()).toMatchObject({
+      status: 'authenticated',
+      host: null,
+      navigation: 'unavailable',
+    })
+    await owner.business(async ({ csrf }) => expect(csrf).toBe('a'.repeat(64)))
+    vi.mocked(port.context).mockRejectedValueOnce('protocol')
+    await expect(owner.loadContext()).rejects.toBe('protocol')
+    expect(owner.getSnapshot()).toMatchObject({ status: 'unavailable', identity: null })
+  },
+)
+it.each(['429', '504'])(
+  'offers a fresh session read after MDM gateway failure %s',
+  async (error) => {
+    const { owner, port } = fixture()
+    vi.mocked(port.check).mockRejectedValueOnce(error)
+    await expect(owner.check(tenant)).rejects.toBe(error)
+    expect(owner.getSnapshot()).toMatchObject({ status: 'unavailable', session: null })
+    await owner.check(tenant)
+    expect(owner.getSnapshot()).toMatchObject({ status: 'authenticated', navigation: 'ready' })
+  },
+)
+it('settles a deadline failure from login and retains an accepted session during a rate-limited refresh', async () => {
   const { owner, port } = fixture()
-  vi.mocked(port.context).mockRejectedValueOnce('network')
+  vi.mocked(port.login).mockRejectedValueOnce('504')
+  await expect(owner.login(tenant, 'member', 'password')).rejects.toBe('504')
+  expect(owner.getSnapshot()).toMatchObject({ status: 'unavailable', session: null })
   await owner.check(tenant)
-  expect(owner.getSnapshot()).toMatchObject({
-    status: 'authenticated',
-    host: null,
-    navigation: 'unavailable',
-  })
-  await owner.business(async ({ csrf }) => expect(csrf).toBe('a'.repeat(64)))
-  vi.mocked(port.context).mockRejectedValueOnce('protocol')
-  await expect(owner.loadContext()).rejects.toBe('protocol')
-  expect(owner.getSnapshot()).toMatchObject({ status: 'unavailable', identity: null })
+  const before = owner.getSnapshot()
+  vi.mocked(port.refresh).mockRejectedValueOnce('429')
+  await expect(owner.refresh()).rejects.toBe('429')
+  expect(owner.getSnapshot()).toEqual(before)
 })
 it('retains unknown logout across failed session reads and visibility restoration', async () => {
   const { owner, port } = fixture()

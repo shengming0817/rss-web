@@ -121,11 +121,12 @@ export async function realBrowser(fixtureVariable, journey, launch) {
   }
   async function response(p, method, path, submit, status = 200) {
     phase = method + ':' + path
-    const waiting = p.waitForResponse(
-      (r) => r.request().method() === method && new URL(r.url()).pathname === path,
-    )
-    await submit()
-    const result = await waiting
+    const [result] = await Promise.all([
+      p.waitForResponse(
+        (r) => r.request().method() === method && new URL(r.url()).pathname === path,
+      ),
+      Promise.resolve().then(submit),
+    ])
     assert.equal(result.status(), status)
     return result
   }

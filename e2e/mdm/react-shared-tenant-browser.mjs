@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import process from 'node:process'
 import { realBrowser } from './react-mdm-browser.mjs'
 import { createProvider, signInWithProvider } from './react-mdm-identity.mjs'
 
@@ -40,7 +41,12 @@ async function acceptIdentity(run) {
   checks.push('fixed-mdm-cookie-only-restore-and-refresh')
 
   run.step('fixed-host-account-and-provider')
-  await run.nav(restored, '/identity', '账户与身份来源')
+  const sessionReads = run.count(restored, 'GET', identity + '/session')
+  await restored
+    .locator('.sidebar')
+    .getByRole('link', { name: '账户与身份来源', exact: true })
+    .click()
+  await restored.getByRole('heading', { name: '账户与身份来源', exact: true }).waitFor()
   await restored.getByRole('button', { name: '创建本地账户', exact: true }).click()
   const account = restored.getByRole('dialog', { name: '创建本地账户', exact: true })
   await account.getByLabel('本地登录名', { exact: true }).fill('candidate-reader')
@@ -53,6 +59,7 @@ async function acceptIdentity(run) {
     201,
   )
   assert.ok((await created.request().headerValue('x-csrf-token')) === newCsrf)
+  assert.equal(run.count(restored, 'GET', identity + '/session'), sessionReads)
   await account.waitFor({ state: 'hidden' })
   await createProvider(restored, fixture)
   checks.push('fixed-mdm-account-and-provider-management')
@@ -109,9 +116,11 @@ async function holdRead(page, url) {
   return { received: received.promise, release: release.resolve, settled: settled.promise }
 }
 
+const browserOwner = process.argv[2]
+assert.match(browserOwner, /^--rss-web-fixture-owner=mdm-web-shared-[a-f0-9]{12}$/)
 const run = await realBrowser('MDM_SHARED_BROWSER_FIXTURE', 'react-shared-tenant', {
   ignoreDefaultArgs: ['--disable-back-forward-cache'],
-  args: ['--no-proxy-server'],
+  args: ['--no-proxy-server', browserOwner],
 })
 let failure
 try {

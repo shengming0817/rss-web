@@ -155,7 +155,8 @@ export function createAuthPort(transport: HttpTransport): AuthPort {
       if (
         error.cause === 'network' ||
         error.cause === 'timeout' ||
-        (error.cause === 'wire' && error.status === 503)
+        (error.cause === 'wire' &&
+          (error.status === 503 || (error.status === 504 && error.code === 'request_deadline')))
       )
         return 'unavailable'
       if (error.cause !== 'wire') return 'protocol'
