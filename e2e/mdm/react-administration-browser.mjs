@@ -682,13 +682,17 @@ try {
 
   phase = 'provider-management'
   await nav(admin, '/identity', '账户与身份来源')
-  const provider = await createProvider(admin, f, 'attributes')
+  const provider = await createProvider(
+    admin,
+    { ...f, clientSecret: 'fixture-secret' },
+    'attributes',
+  )
   checks.push('react-provider-full-mapping-roundtrip-real-keycloak-connection')
   await nav(admin, '/user-profiles', '用户资料')
   await admin.getByRole('tab', { name: '字段与来源映射', exact: true }).click()
   await field('EmployeeOIDC', 'string', '/extensions/employeeNumber', true, `IdP · ${provider.id}`)
   const alice = await page()
-  await signInWithProvider(alice, origin, f.tenant, f.issuer)
+  await signInWithProvider(alice, origin, f.tenant, { ...f, idpPassword: 'fixture-password' })
   await alice.getByRole('heading', { name: '工作台', exact: true }).waitFor()
   await nav(alice, '/user-profiles', '用户资料')
   await alice.locator('.profile-value').getByText('OIDC-1', { exact: true }).waitFor()

@@ -45,8 +45,27 @@ export function createMdmTransport(): HttpTransport {
   return createMdmHttpTransport(decodeMdmError)
 }
 
+// MDM admission can reject before the shared Identity handler runs.
+const identityIngressStatus: Readonly<Record<string, number>> = {
+  permission_denied: 403,
+  request_limited: 429,
+  operation_unknown: 503,
+  operation_rollback_unconfirmed: 503,
+  request_deadline: 504,
+}
+
+function decodeMdmIdentityError(status: number, value: unknown, retryAfter?: unknown): RssApiError {
+  if (status === 413) return decodeMdmError(status, value)
+  if (value && typeof value === 'object' && Object.keys(value).join() === 'code') {
+    const code = Reflect.get(value, 'code')
+    if (typeof code === 'string' && identityIngressStatus[code] === status)
+      return decodeMdmError(status, value, retryAfter)
+  }
+  return decodeIdentityError(status, value, retryAfter)
+}
+
 export function createMdmIdentityTransport(): HttpTransport {
-  return createIdentityTransport(decodeMdmError)
+  return createIdentityTransport(decodeMdmIdentityError)
 }
 
 export { loadMdmHostConfig, mdmTenantFromPath, type MdmHostConfig } from './mdm-host'

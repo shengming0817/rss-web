@@ -59,10 +59,16 @@ async function acceptIdentity(run) {
 
   run.step('fixed-host-oidc-and-logout')
   const federated = await run.page()
-  await signInWithProvider(federated, origin, fixture.tenant, fixture.issuer)
+  await signInWithProvider(federated, origin, fixture.tenant, fixture)
   await federated.getByRole('heading', { name: /^(工作台|租户初始化)$/ }).waitFor()
   assert.equal(run.count(federated, 'GET', '/api/v1/identity/oidc/callback'), 1)
   assert.ok(run.count(federated, 'GET', identity + '/session') >= 1)
+  const issued = (await federated.context().cookies(origin)).find(
+    (cookie) => cookie.name === cookieName,
+  )
+  assert.ok(issued)
+  const observer = await run.page()
+  await observer.context().addCookies([issued])
   await run.response(
     federated,
     'POST',
@@ -71,7 +77,7 @@ async function acceptIdentity(run) {
     204,
   )
   await federated.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor()
-  const revoked = await federated.request.get(origin + identity + '/session')
+  const revoked = await observer.request.get(origin + identity + '/session')
   assert.equal(revoked.status(), 401)
   await revoked.dispose()
   checks.push('fixed-mdm-real-keycloak-callback-and-logout')
@@ -105,6 +111,7 @@ async function holdRead(page, url) {
 
 const run = await realBrowser('MDM_SHARED_BROWSER_FIXTURE', 'react-shared-tenant', {
   ignoreDefaultArgs: ['--disable-back-forward-cache'],
+  args: ['--host-resolver-rules=MAP idp.example.test 127.0.0.1'],
 })
 let failure
 try {

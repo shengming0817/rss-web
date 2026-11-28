@@ -33,9 +33,9 @@ describe('fixed producer HTTP operations', () => {
       request(options: RequestOptions<unknown>) {
         const contract = options.contract!
         for (const extra of [{}, { 'set-cookie': 'fixture' }, { connection: 'close' }])
-          expect(validateEndpointResponse(contract, 303, '', { ...headers, ...extra }).status).toBe(
-            303,
-          )
+          expect(
+            validateEndpointResponse(contract, 303, '', { ...headers, ...extra })?.status,
+          ).toBe(303)
         expect(() =>
           validateEndpointResponse(contract, 303, '', { ...headers, location: undefined }),
         ).toThrow()

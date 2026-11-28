@@ -48,9 +48,11 @@ it('keeps gateway deadlines and unknown settlement on the MDM identity transport
     })
     mock.onPost().replyOnce(429, { code: 'request_limited' })
     await expect(refresh()).rejects.toMatchObject({ cause: 'protocol', status: 429 })
-    mock.onPost().replyOnce(503, { code: 'operation_unknown' })
-    await expect(refresh()).rejects.toMatchObject({ cause: 'wire', code: 'operation_unknown' })
-    expect(mock.history.post).toHaveLength(3)
+    mock.onPost().replyOnce(503, { code: 'identity_unavailable' })
+    await expect(refresh()).rejects.toMatchObject({ cause: 'wire', code: 'identity_unavailable' })
+    mock.onPost().replyOnce(409, { code: 'enrollment_paused', issuanceId: null })
+    await expect(refresh()).rejects.toMatchObject({ cause: 'protocol', status: 409 })
+    expect(mock.history.post).toHaveLength(4)
   } finally {
     mock.restore()
   }

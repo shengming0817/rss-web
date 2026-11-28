@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-export async function createProvider(page, { issuer, caFile }, profileClaim) {
+export async function createProvider(page, { issuer, caFile, clientSecret }, profileClaim) {
   const dialog = (name) => page.getByRole('dialog', { name, exact: true })
   const button = (p, name) => p.getByRole('button', { name, exact: true })
   await page.getByRole('tab', { name: 'Providers', exact: true }).click()
@@ -9,7 +9,7 @@ export async function createProvider(page, { issuer, caFile }, profileClaim) {
   const editor = dialog('Provider 配置')
   await editor.getByLabel('Issuer', { exact: true }).fill(issuer)
   await editor.getByLabel('Client ID', { exact: true }).fill('identity-test')
-  await editor.getByLabel('Client secret', { exact: true }).fill('fixture-secret')
+  await editor.getByLabel('Client secret', { exact: true }).fill(clientSecret)
   await editor
     .getByLabel('专用 CA PEM（可留空）', { exact: true })
     .fill(readFileSync(caFile, 'utf8'))
@@ -51,12 +51,12 @@ export async function createProvider(page, { issuer, caFile }, profileClaim) {
   return provider
 }
 
-export async function signInWithProvider(page, origin, tenant, issuer) {
+export async function signInWithProvider(page, origin, tenant, { issuer, idpPassword }) {
   await page.goto(`${origin}/tenants/${tenant}/login`)
   await page.getByRole('button', { name: issuer }).click()
   await page.waitForURL((url) => url.origin === new URL(issuer).origin)
   await page.locator('#username').fill('alice')
-  await page.locator('#password').fill('fixture-password')
+  await page.locator('#password').fill(idpPassword)
   const callback = page.waitForResponse((response) => {
     const url = new URL(response.url())
     return url.origin === origin && url.pathname === '/api/v1/identity/oidc/callback'
