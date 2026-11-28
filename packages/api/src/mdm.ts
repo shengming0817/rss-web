@@ -2,6 +2,7 @@
 import { errorResponses } from './generated/mdm/errors'
 import { createIdentityTransport, decodeIdentityError } from './identity'
 import { createMdmHttpTransport } from './mdm-http'
+import { isMdmGatewayRateLimit } from './mdm-contract-response'
 import { identityWireFailure, agentWireFailure, protocolError } from './wire-error'
 import type { HttpTransport, RssApiError } from './types'
 export type {
@@ -35,10 +36,20 @@ export function decodeMdmError(status: number, value: unknown, retryAfter?: unkn
     : identityWireFailure(status, code)
 }
 export function createMdmTransport(): HttpTransport {
-  return createMdmHttpTransport(decodeMdmError)
+  return createMdmHttpTransport(
+    (status, value, retryAfter) =>
+      decodeMdmGatewayRateLimit(status, value, retryAfter) ??
+      decodeMdmError(status, value, retryAfter),
+  )
 }
 
-// MDM admission can reject before the shared Identity handler runs.
+// The production nginx gateway publishes this branch before service dispatch.
+function decodeMdmGatewayRateLimit(status: number, value: unknown, retryAfter?: unknown) {
+  if (isMdmGatewayRateLimit(status, value, retryAfter))
+    return identityWireFailure(status, 'request_limited', 3)
+}
+
+// MDM service admission can reject before the shared Identity handler runs.
 const identityIngressStatus: Readonly<Record<string, number>> = {
   permission_denied: 403,
   request_limited: 429,
@@ -49,11 +60,10 @@ const identityIngressStatus: Readonly<Record<string, number>> = {
 
 function decodeMdmIdentityError(status: number, value: unknown, retryAfter?: unknown): RssApiError {
   if (status === 413) return decodeMdmError(status, value)
+  const gatewayLimit = decodeMdmGatewayRateLimit(status, value, retryAfter)
+  if (gatewayLimit) return gatewayLimit
   if (value && typeof value === 'object' && Object.keys(value).join() === 'code') {
     const code = Reflect.get(value, 'code')
-    // The production nginx gateway publishes this branch before service dispatch.
-    if (status === 429 && code === 'request_limited' && retryAfter === '3')
-      return identityWireFailure(status, code, 3)
     if (typeof code === 'string' && identityIngressStatus[code] === status)
       return decodeMdmError(status, value, retryAfter)
   }

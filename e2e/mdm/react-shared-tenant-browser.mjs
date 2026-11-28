@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
 import { realBrowser } from './react-mdm-browser.mjs'
 import { createProvider, signInWithProvider } from './react-mdm-identity.mjs'
 
@@ -116,11 +118,12 @@ async function holdRead(page, url) {
   return { received: received.promise, release: release.resolve, settled: settled.promise }
 }
 
-const browserOwner = process.argv[2]
-assert.match(browserOwner, /^--rss-web-fixture-owner=mdm-web-shared-[a-f0-9]{12}$/)
+assert.match(process.env.RSS_WEB_MDM_BROWSER_OWNER, /^mdm-web-shared-[a-f0-9]{12}$/)
 const run = await realBrowser('MDM_SHARED_BROWSER_FIXTURE', 'react-shared-tenant', {
+  executablePath: fileURLToPath(new URL('./chromium-fixture-launcher.py', import.meta.url)),
+  env: { ...process.env, RSS_WEB_MDM_CHROMIUM_EXECUTABLE: chromium.executablePath() },
   ignoreDefaultArgs: ['--disable-back-forward-cache'],
-  args: ['--no-proxy-server', browserOwner],
+  args: ['--no-proxy-server'],
 })
 let failure
 try {

@@ -74,6 +74,41 @@ it('distinguishes registration quotas from the service and nginx request limits'
   expect(decodeMdmError(429, { code: 'rate_limited' }, '31').retryAfterSeconds).toBe(31)
 })
 
+it('retains the nginx request limit on generated MDM operations', async () => {
+  const instance = axios.create()
+  const mock = new AxiosMockAdapter(instance)
+  const create = vi.spyOn(axios, 'create').mockReturnValueOnce(instance)
+  const transport = createMdmTransport()
+  create.mockRestore()
+  const id = '11111111-1111-4111-8111-111111111111'
+  const read = () =>
+    getApiV1TenantsByTenantPoliciesByPolicyAssignments(transport, {
+      pathParams: { tenant: id, policy: id },
+    })
+  const limited = { code: 'request_limited' }
+  const headers = (retryAfter: string) => ({
+    'Content-Type': 'application/json',
+    'Retry-After': retryAfter,
+  })
+  try {
+    mock.onGet().replyOnce(429, limited, headers('3'))
+    await expect(read()).rejects.toMatchObject({
+      cause: 'wire',
+      code: 'request_limited',
+      retryAfterSeconds: 3,
+    })
+    mock.onGet().replyOnce(429, limited, headers('1'))
+    await expect(read()).rejects.toMatchObject({ cause: 'wire', retryAfterSeconds: 1 })
+    mock.onGet().replyOnce(429, limited, headers('2'))
+    await expect(read()).rejects.toMatchObject({ cause: 'protocol', status: 429 })
+    mock.onGet().replyOnce(429, { ...limited, detail: 'private' }, headers('3'))
+    await expect(read()).rejects.toMatchObject({ cause: 'protocol', status: 429 })
+    expect(mock.history.get).toHaveLength(4)
+  } finally {
+    mock.restore()
+  }
+})
+
 it('decodes the current Agent pause envelope without classifying a rejected create as unknown', () => {
   expect(decodeMdmError(409, { code: 'enrollment_paused', issuanceId: null })).toMatchObject({
     cause: 'wire',
