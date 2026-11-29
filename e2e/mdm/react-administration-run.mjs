@@ -9,10 +9,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'),
   backend = process.env.MDM_REACT_ADMIN_BACKEND
 const shared = process.argv[2] === 'shared-candidate'
 assert.ok(backend, 'MDM_REACT_ADMIN_BACKEND is required')
-assert.ok(
-  shared ? process.env.MDM_REACT_ADMIN_CANDIDATE : process.env.IDENTITY_BACKEND_FIXTURE,
-  shared ? 'MDM_REACT_ADMIN_CANDIDATE is required' : 'IDENTITY_BACKEND_FIXTURE is required',
-)
+const fixtureVariable = shared ? 'MDM_REACT_ADMIN_CANDIDATE' : 'IDENTITY_BACKEND_FIXTURE'
+assert.ok(process.env[fixtureVariable], fixtureVariable + ' is required')
 const installation = resolve(root, 'e2e/mdm/shared-tenant-installation.py')
 const env = { ...process.env }
 let tag,

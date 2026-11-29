@@ -121,11 +121,12 @@ export async function realBrowser(fixtureVariable, journey, launch) {
   }
   async function response(p, method, path, submit, status = 200) {
     phase = method + ':' + path
-    const waiting = p.waitForResponse(
-      (r) => r.request().method() === method && new URL(r.url()).pathname === path,
-    )
-    await submit()
-    const result = await waiting
+    const [result] = await Promise.all([
+      p.waitForResponse(
+        (r) => r.request().method() === method && new URL(r.url()).pathname === path,
+      ),
+      Promise.resolve().then(submit),
+    ])
     assert.equal(result.status(), status)
     return result
   }
@@ -156,8 +157,11 @@ export async function realBrowser(fixtureVariable, journey, launch) {
         pageErrors: errors,
         csp,
         failure: error?.name,
-        failureLocation: error?.stack?.match(/react-[a-z-]+-browser\.mjs:\d+:\d+/)?.[0],
+        failureLocation: error?.stack?.match(
+          /react-[a-z-]+-(?:browser|identity)\.mjs:\d+:\d+/,
+        )?.[0],
         failureOperation: error?.message?.match(/^((?:locator|page)\.[A-Za-z]+)/)?.[1],
+        network: error?.message?.match(/\bnet::[A-Z_]+/)?.[0],
         strictLocator: error?.message?.includes('strict mode violation') ?? false,
       }),
     )

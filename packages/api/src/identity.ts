@@ -50,7 +50,7 @@ export function decodeIdentityError(
   }
   return identityWireFailure(status, v['code'])
 }
-export function createIdentityTransport(): HttpTransport {
+export function createIdentityTransport(decodeError = decodeIdentityError): HttpTransport {
   const instance = axios.create({ baseURL: '' })
   return {
     async request(options: NoContentRequest | RequestOptions<unknown>) {
@@ -64,7 +64,7 @@ export function createIdentityTransport(): HttpTransport {
       const headers = Object.keys(options.headers ?? {}).map((v) => v.toLowerCase())
       if (headers.some((v) => !['x-identity-request', 'x-csrf-token'].includes(v)))
         throw clientError()
-      return execute(instance, 30_000, options, decodeIdentityError)
+      return execute(instance, 30_000, options, decodeError)
     },
   } as HttpTransport
 }

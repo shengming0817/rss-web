@@ -65,6 +65,17 @@ export function safeJson(value: unknown): void {
   visit(value)
 }
 
+export function isMdmGatewayRateLimit(status: number, value: unknown, retryAfter: unknown) {
+  return (
+    status === 429 &&
+    retryAfter === '3' &&
+    !!value &&
+    typeof value === 'object' &&
+    Object.keys(value).join() === 'code' &&
+    Reflect.get(value, 'code') === 'request_limited'
+  )
+}
+
 /** Called only by the HTTP executor, before exposing a response or projecting its error. */
 export function validateEndpointResponse(
   contract: EndpointDescription,
@@ -78,7 +89,11 @@ export function validateEndpointResponse(
   const media =
     typeof contentType === 'string' ? contentType.split(';')[0]?.trim().toLowerCase() : null
   // A gateway can reject before the handler. Its body never becomes trusted domain data.
-  if (status === 413) return
+  if (
+    status === 413 ||
+    (media === 'application/json' && isMdmGatewayRateLimit(status, data, header('retry-after')))
+  )
+    return
   const candidates = contract.responses.filter(
     (r) =>
       r.status === status &&

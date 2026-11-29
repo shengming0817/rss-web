@@ -81,13 +81,13 @@ import {
 import {
   createAuthPort,
   createIdentityAdministrationAdapter,
-  createIdentityTransport,
   createPasskeyClient,
   createOperationAuthorizationPort,
   loadHostConfig,
 } from '@rss/auth-http'
 import { bindSession } from '@rss/mdm-http'
 import {
+  createMdmIdentityTransport,
   createMdmTransport,
   loadMdmHostConfig,
   mdmTenantFromPath,
@@ -100,7 +100,7 @@ export async function startRuntime(
   storage: Storage,
   search: string,
 ) {
-  const identity = createIdentityTransport(),
+  const identity = createMdmIdentityTransport(),
     mdm = createMdmTransport()
   const [identityHost, host] = await Promise.all([
     loadHostConfig(identity, origin),
@@ -170,7 +170,7 @@ export async function startRuntime(
   return { kind: 'console', runtime, base } as const
 }
 function createRuntime(
-  identity: ReturnType<typeof createIdentityTransport>,
+  identity: ReturnType<typeof createMdmIdentityTransport>,
   mdm: ReturnType<typeof createMdmTransport>,
   host: MdmHostConfig,
   tenant: string,

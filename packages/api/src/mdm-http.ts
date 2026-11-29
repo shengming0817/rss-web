@@ -5,7 +5,7 @@ import { execute } from './transport'
 import { clientError } from './wire-error'
 import type { HttpTransport, NoContentRequest, RequestOptions, RssApiError } from './types'
 export function createMdmHttpTransport(
-  decodeMdmError: (status: number, value: unknown) => RssApiError,
+  decodeMdmError: (status: number, value: unknown, retryAfter?: unknown) => RssApiError,
   unpublishedDemo = false,
 ): HttpTransport {
   const instance = axios.create({ baseURL: '' })

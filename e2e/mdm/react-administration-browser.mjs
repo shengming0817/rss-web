@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 import process from 'node:process'
+import { createProvider, signInWithProvider } from './react-mdm-identity.mjs'
 let browser,
   phase = 'fixture',
   failed = false,
@@ -681,63 +682,17 @@ try {
 
   phase = 'provider-management'
   await nav(admin, '/identity', '账户与身份来源')
-  await admin.getByRole('tab', { name: 'Providers', exact: true }).click()
-  await admin.getByRole('button', { name: '创建 Provider', exact: true }).click()
-  d = dialog(admin, 'Provider 配置')
-  await d.getByLabel('Issuer', { exact: true }).fill(f.issuer)
-  await d.getByLabel('Client ID', { exact: true }).fill('identity-test')
-  await d.getByLabel('Client secret', { exact: true }).fill('fixture-secret')
-  await d.getByLabel('专用 CA PEM（可留空）', { exact: true }).fill(readFileSync(f.caFile, 'utf8'))
-  await d.getByLabel('资料扩展声明根（可留空）', { exact: true }).fill('attributes')
-  await d.getByLabel('即时创建联合主体', { exact: true }).click()
-  const provider = await result(
+  const provider = await createProvider(
     admin,
-    'POST',
-    '/providers',
-    () => d.getByRole('button', { name: '创建 Provider', exact: true }).click(),
-    201,
-  )
-  await d.waitFor({ state: 'hidden' })
-  await admin
-    .locator('.main tbody tr')
-    .filter({ hasText: provider.id })
-    .getByRole('button')
-    .first()
-    .click()
-  d = dialog(admin, 'Provider 配置')
-  assert.equal(
-    await d.getByLabel('资料扩展声明根（可留空）', { exact: true }).inputValue(),
+    { ...f, clientSecret: 'fixture-secret' },
     'attributes',
   )
-  assert.equal(await d.getByLabel('Client secret', { exact: true }).inputValue(), '')
-  await d.getByRole('button', { name: '启用 Provider', exact: true }).click()
-  await dialog(admin, '变更 Provider 启用状态？')
-    .getByRole('button', { name: '确定', exact: true })
-    .click()
-  await d.waitFor({ state: 'hidden' })
-  await admin
-    .locator('.main tbody tr')
-    .filter({ hasText: provider.id })
-    .getByRole('button')
-    .first()
-    .click()
-  d = dialog(admin, 'Provider 配置')
-  await d.getByRole('button', { name: '测试连接', exact: true }).click()
-  await d
-    .getByText('连接测试返回成功；仅证明列出的检查，不代表完整登录验收。', { exact: true })
-    .waitFor()
-  await shut(admin, 'Provider 配置')
   checks.push('react-provider-full-mapping-roundtrip-real-keycloak-connection')
   await nav(admin, '/user-profiles', '用户资料')
   await admin.getByRole('tab', { name: '字段与来源映射', exact: true }).click()
   await field('EmployeeOIDC', 'string', '/extensions/employeeNumber', true, `IdP · ${provider.id}`)
   const alice = await page()
-  await alice.goto(origin + `/tenants/${f.tenant}` + '/login')
-  await alice.getByRole('button', { name: f.issuer, exact: false }).click()
-  await alice.waitForURL((u) => u.origin === new URL(f.issuer).origin)
-  await alice.locator('#username').fill('alice')
-  await alice.locator('#password').fill('fixture-password')
-  await alice.locator('#kc-login').click()
+  await signInWithProvider(alice, origin, f.tenant, { ...f, idpPassword: 'fixture-password' })
   await alice.getByRole('heading', { name: '工作台', exact: true }).waitFor()
   await nav(alice, '/user-profiles', '用户资料')
   await alice.locator('.profile-value').getByText('OIDC-1', { exact: true }).waitFor()

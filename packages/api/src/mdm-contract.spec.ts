@@ -12,14 +12,41 @@ import {
   postApiV1TenantsByTenantResourcesByIdUploadsByUploadComplete,
   getReadyz,
   getApiV1TenantsByTenantDeviceViewsByKindById,
+  getApiV1IdentityOidcCallback,
 } from './generated/mdm'
 import { validateTaskAdmission, validatePolicyDefinition } from './generated/mdm/owner-validators'
-import { safeJson } from './mdm-contract-response'
+import { safeJson, validateEndpointResponse } from './mdm-contract-response'
 import * as schemas from './generated/mdm/schemas'
 import type { HttpTransport, RequestOptions, NoContentRequest } from './types'
 
 const id = '11111111-1111-4111-8111-111111111111'
 describe('fixed producer HTTP operations', () => {
+  it('accepts mounted OIDC callback redirects without requiring connection or inaccessible cookie headers', async () => {
+    const headers = {
+      'cache-control': 'no-store',
+      location: '/auth/resume',
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+      'x-request-id': id,
+    }
+    const transport = {
+      request(options: RequestOptions<unknown>) {
+        const contract = options.contract!
+        for (const extra of [{}, { 'set-cookie': 'fixture' }, { connection: 'close' }])
+          expect(
+            validateEndpointResponse(contract, 303, '', { ...headers, ...extra })?.status,
+          ).toBe(303)
+        expect(() =>
+          validateEndpointResponse(contract, 303, '', { ...headers, location: undefined }),
+        ).toThrow()
+        return Promise.resolve()
+      },
+    } as HttpTransport
+    await getApiV1IdentityOidcCallback(transport, {
+      query: { state: 'fixture', iss: 'https://idp.example.test', code: 'fixture' },
+    })
+  })
+
   it('passes authenticated middleware rejections through the generated endpoint contract without accepting invalid status, shape or media', async () => {
     const instance = axios.create(),
       mock = new MockAdapter(instance)

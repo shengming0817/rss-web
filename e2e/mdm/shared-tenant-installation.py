@@ -1,24 +1,28 @@
 """Run the Web shared-tenant journey against an ordinary, fixed MDM installation."""
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import traceback
 import uuid
+from urllib.parse import urlsplit
 
 WEB = Path(sys.argv[1]).resolve()
 BACKEND = Path.cwd()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BACKEND / 'hack'))
-from build_run import lease_fds
+from build_run import LEASE_ENV
 from candidate_installation import tls
 from candidate_installation_driver import Browser, Installation, until
 from candidate_runtime import image_identity, verify_candidate
@@ -30,6 +34,7 @@ RECOVERY = BACKEND / 'artifacts/dev-environment' / (
     'web-shared-' + hashlib.sha256(str(WEB).encode()).hexdigest()[:16]
 )
 MARKER = RECOVERY / 'owner.json'
+BROWSER_OWNER_ENV = 'RSS_WEB_MDM_BROWSER_OWNER'
 
 
 def publish_private(path, value):
@@ -47,7 +52,11 @@ def open_installation(root, project):
     variables = re.findall(r'\$\{(MDM_[A-Z0-9_]+)', compose.read_text())
     for key in {*variables, 'COMPOSE_PROFILES', 'COMPOSE_ENV_FILES', 'COMPOSE_DISABLE_ENV_FILE'}:
         os.environ.pop(key, None)
-    return Installation(root, compose, project)
+    owner = Installation(root, compose, project)
+    idp = root / 'keycloak.compose.json'
+    if idp.exists():
+        owner.prefix.extend(['-f', str(idp)])
+    return owner
 
 
 def report_readiness(owner, browser):
@@ -70,13 +79,35 @@ def report_readiness(owner, browser):
         print(json.dumps(dict(phase='readiness-response', classification=type(error).__name__)), flush=True)
 
 
+def initialize(owner):
+    result = subprocess.run(
+        [*owner.prefix, 'run', '--rm', '-T', 'init'], capture_output=True, text=True, timeout=600,
+    )
+    if result.returncode:
+        output = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', result.stdout + '\n' + result.stderr)
+        categories = re.findall(
+            r'^(?:installation: [a-z_]+|[a-z_]+(?:\.[a-z_]+)+: [a-z_ ]+|[A-Za-z]+Error: [A-Za-z_ ]+)',
+            output, re.MULTILINE | re.IGNORECASE,
+        )
+        docker_failure = next((message for message in (
+            'dependency failed to start', 'address already in use', 'Error response from daemon',
+            'permission denied', 'container is unhealthy', 'cannot assign requested address',
+        ) if message in output), None)
+        print(json.dumps(dict(phase='candidate-init', categories=categories, dockerFailure=docker_failure,
+                              exitCode=result.returncode)), flush=True)
+        raise RuntimeError('candidate initialization failed')
+
+
 def cleanup():
     if not MARKER.exists():
         return
     value = json.loads(MARKER.read_text())
     root, project = Path(value['root']), value['project']
-    if value['web'] != str(WEB) or not root.name.startswith('rss-web-shared-') or not re.fullmatch(r'mdm-web-shared-[0-9a-f]{12}', project):
+    if (value['web'] != str(WEB)
+            or not re.fullmatch(r'mdm-web-shared-[0-9a-f]{12}', project)
+            or root != Path(tempfile.gettempdir()) / ('rss-web-shared-' + project[-12:])):
         raise RuntimeError('foreign Compose owner')
+    stop_browser(project)
     if (root / '.env').exists():
         owner = open_installation(root, project)
         ports = root / 'gateway-ports.compose.yaml'
@@ -95,6 +126,192 @@ def cleanup():
     if root.exists():
         shutil.rmtree(root)
     MARKER.unlink()
+
+
+def browser_groups(project):
+    # Both BSD and procps ps append the process environment to command with BSD e.
+    commands = subprocess.check_output(
+        ['ps', 'eww', '-U', str(os.getuid()), '-o', 'pgid=', '-o', 'state=', '-o', 'command='],
+        text=True, errors='replace', timeout=10,
+    )
+    owner = re.compile(r'(?<!\S)' + re.escape(f'{BROWSER_OWNER_ENV}={project}') + r'(?!\S)')
+    live, owned = set(), set()
+    for line in commands.splitlines():
+        fields = line.split(maxsplit=2)
+        if len(fields) != 3 or not fields[0].isdecimal() or fields[1].startswith('Z'):
+            continue
+        group = int(fields[0])
+        if group <= 1:
+            continue
+        live.add(group)
+        if owner.search(fields[2]):
+            owned.add(group)
+    return live, owned
+
+
+def stop_browser(project):
+    # Verify all live group members, including Chromium helpers with a stripped environment.
+    groups = set()
+
+    def update_groups():
+        live, owned = browser_groups(project)
+        groups.intersection_update(live)
+        groups.update(owned)
+        if os.getpgrp() in groups:
+            raise ValueError('browser shares the cleanup process group')
+        return owned
+
+    def stopped():
+        update_groups()
+        return not groups
+
+    for item in (signal.SIGTERM, signal.SIGKILL):
+        owned = update_groups()
+        if not groups:
+            return
+        for group in owned:
+            try:
+                os.killpg(group, item)
+            except ProcessLookupError:
+                continue
+        try:
+            until(stopped, seconds=5)
+            return
+        except RuntimeError:
+            continue
+    raise RuntimeError('Chromium cleanup unconfirmed')
+
+
+def configure_oidc(owner, origin, tenant, issuer, address):
+    root = '/var/lib/rss-mdm'
+    runtime = json.loads(owner.read(root + '/runtime/primary/server/runtime.json'))
+    request = dict(
+        installation=json.loads(owner.read(root + '/installation-input.json')),
+        operation_id=str(uuid.uuid4()), tenant=tenant,
+        expected_revision=runtime['runtime_binding']['revision'],
+        change=dict(kind='oidc', settings=dict(
+            group_facts_max_age_seconds=300, return_targets={'resume': origin + '/auth/resume'},
+            assurance_profiles=[], private_providers=[
+                dict(tenant_id=tenant, issuer=issuer, client_id='identity-test', cidrs=[address + '/32']),
+            ],
+        )),
+    )
+    path = root + '/web-oidc-request.json'
+    owner.script(
+        'import os; from pathlib import Path; os.umask(0o077);'
+        'Path(' + repr(path) + ').write_text(' + repr(json.dumps(request)) + ')'
+    )
+    receipt = json.loads(owner.product('configure-host', path))
+    if receipt['requestedRevision'] != request['expected_revision'] + 1:
+        raise RuntimeError('OIDC configuration was not prepared')
+    owner.compose('restart', 'server', 'gateway')
+
+
+def start_keycloak(owner, origin, image):
+    directory = owner.root / 'keycloak'
+    directory.mkdir(mode=0o700)
+    hostname = 'idp.localhost'
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        port = listener.getsockname()[1]
+    idp_origin = f'https://{hostname}:{port}'
+    issuer = idp_origin + '/realms/mdm'
+    client_secret, password = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    publish_private(directory / 'realm.json', dict(
+        realm='mdm', enabled=True, sslRequired='all',
+        clients=[dict(clientId='identity-test', secret=client_secret, publicClient=False,
+                      standardFlowEnabled=True, redirectUris=[origin + '/api/v1/identity/oidc/callback'],
+                      attributes={'pkce.code.challenge.method': 'S256'})],
+        users=[dict(username='alice', enabled=True, firstName='Alice', lastName='Fixture',
+                    email='alice@example.test', emailVerified=True,
+                    credentials=[dict(type='password', value=password, temporary=False)])],
+    ))
+    subprocess.run([
+        'openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+        '-subj', f'/CN={hostname}', '-addext', f'subjectAltName=DNS:{hostname}',
+        '-addext', 'basicConstraints=critical,CA:FALSE',
+        '-keyout', 'tls.key', '-out', 'tls.crt',
+    ], cwd=directory, check=True, capture_output=True, timeout=30)
+    # Keycloak runs as its image user. The host parent of these bind sources is private.
+    for name in ('realm.json', 'tls.crt', 'tls.key'):
+        (directory / name).chmod(0o644)
+    cert = '/opt/keycloak/data/import/tls.crt'
+    overlay = owner.root / 'keycloak.compose.json'
+    publish_private(overlay, dict(services=dict(idp=dict(
+        image=image, command=[
+            'start-dev', '--import-realm', '--http-enabled=false', f'--hostname={idp_origin}',
+            f'--https-port={port}', f'--https-certificate-file={cert}',
+            '--https-certificate-key-file=/opt/keycloak/data/import/tls.key',
+        ],
+        volumes=[f'{directory / name}:/opt/keycloak/data/import/{name}:ro'
+                 for name in ('realm.json', 'tls.crt', 'tls.key')],
+        networks={'default': {'aliases': [hostname]}},
+        ports=[f'127.0.0.1:{port}:{port}'],
+    ))))
+    owner.prefix.extend(['-f', str(overlay)])
+    owner.compose('up', '-d', 'idp')
+    container_id = owner.compose('ps', '--quiet', 'idp')
+    address = subprocess.check_output([
+        'docker', 'inspect', '--format', '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}',
+        container_id,
+    ], text=True, timeout=30).strip()
+
+    def provider_ready():
+        context = ssl.create_default_context(cafile=directory / 'tls.crt')
+        connection = http.client.HTTPSConnection(hostname, port, context=context, timeout=3)
+        try:
+            connection.sock = context.wrap_socket(
+                socket.create_connection(('127.0.0.1', port), timeout=3), server_hostname=hostname,
+            )
+            connection.request('GET', '/realms/mdm/.well-known/openid-configuration')
+            with connection.getresponse() as response:
+                return response.status == 200 and json.load(response)['issuer'] == issuer
+        finally:
+            connection.close()
+
+    until(provider_ready, seconds=120)
+    return address, dict(
+        issuer=issuer, caFile=str(directory / 'tls.crt'), clientSecret=client_secret,
+        idpPassword=password,
+    )
+
+
+def run_browser(owner, origin, inputs, first, host, keycloak):
+    address, idp = start_keycloak(owner, origin, keycloak)
+    configure_oidc(owner, origin, first['tenantId'], idp['issuer'], address)
+    browser = Browser(origin, inputs / 'gateway-ca.crt', urlsplit(origin).port)
+    until(browser.ready)
+    status, public = browser.call('GET', '/api/v1/identity-host/config.json')
+    if status != 200 or public.get('oidcEnabled') is not True:
+        raise RuntimeError('OIDC host configuration did not reach the gateway')
+    fixture = private(owner.root / 'browser.json', dict(
+        origin=origin, tenant=first['tenantId'], login='administrator',
+        passwordFile=str(inputs / 'administrator-password'),
+        managementTenant=host['managementTenant'], platformPasswordFile=str(inputs / 'platform-password'),
+        **idp,
+    ))
+    before = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
+    env = {**os.environ, 'MDM_SHARED_BROWSER_FIXTURE': str(fixture), BROWSER_OWNER_ENV: owner.project}
+    # A detached browser must not hold the backend lease needed by independent cleanup.
+    env.pop(LEASE_ENV, None)
+    process = subprocess.Popen(
+        ['node', str(WEB / 'e2e/mdm/react-shared-tenant-browser.mjs')],
+        cwd=WEB, env=env, start_new_session=True,
+    )
+    try:
+        if process.wait(timeout=800):
+            raise RuntimeError('MDM browser journey failed')
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                stop_browser(owner.project)
+                process.wait(timeout=5)
+    after = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
+    if before != after:
+        raise RuntimeError('Compose services changed during the browser journey')
 
 
 def install():
@@ -148,7 +365,7 @@ def install():
         MDM_SERVER_IMAGE=image_identity(manifest['image'])['id'],
         MDM_INSTALLER_IMAGE=image_identity(manifest['installer']['image'])['id'],
         MDM_WEB_IMAGE=ui['id'], MDM_INPUT_DIRECTORY=str(inputs),
-        MDM_PRODUCT_ORIGIN=origin, MDM_PG_MAX_CONNECTIONS=160,
+        MDM_PRODUCT_ORIGIN=origin,
         MDM_GATEWAY_BIND_IP='127.0.0.1', **network.allocate(),
     )
     publish_private(root / '.env', ''.join(f'{key}={value}\n' for key, value in values.items()))
@@ -161,7 +378,7 @@ def install():
         if services[service]['image'] != values[f'MDM_{key}_IMAGE']:
             raise RuntimeError('Compose image differs from fixed input: ' + service)
     owner.compose('up', '-d', 'postgres')
-    owner.compose('run', '--rm', 'init')
+    initialize(owner)
     exported = owner.read('/var/lib/rss-mdm/runtime/gateway/gateway-ports.compose.yaml')
     owner.ports_file = root / 'gateway-ports.compose.yaml'
     publish_private(owner.ports_file, exported)
@@ -183,19 +400,12 @@ def install():
     status, host = browser.call('GET', '/api/v1/mdm-host/config.json')
     if status != 200:
         raise RuntimeError('public host unavailable')
-    fixture = private(root / 'browser.json', dict(
-        origin=origin, tenant=first['tenantId'], login='administrator',
-        passwordFile=str(inputs / 'administrator-password'),
-        managementTenant=host['managementTenant'], platformPasswordFile=str(inputs / 'platform-password'),
-    ))
-    before = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
-    subprocess.run(
-        ['node', str(WEB / 'e2e/mdm/react-shared-tenant-browser.mjs')], cwd=WEB, check=True, timeout=360,
-        env={**os.environ, 'MDM_SHARED_BROWSER_FIXTURE': str(fixture)}, pass_fds=lease_fds(),
-    )
-    after = sorted(owner.compose('ps', '--status', 'running', '--quiet').splitlines())
-    if before != after:
-        raise RuntimeError('Compose services changed while opening tenant')
+    status, public = browser.call('GET', '/api/v1/identity-host/config.json')
+    if status != 200 or public.get('oidcEnabled') is not False:
+        raise RuntimeError('expected the ordinary OIDC-disabled installation')
+    if browser.call('GET', '/api/v1/identity/oidc/callback')[0] != 404:
+        raise RuntimeError('OIDC callback mounted on the disabled host')
+    run_browser(owner, origin, inputs, first, host, manifest['providers']['keycloak'])
     print(json.dumps(dict(
         phase='shared-installation', result='passed',
         candidate=manifest['archive']['manifest_digest'], webImage=ui['id'],

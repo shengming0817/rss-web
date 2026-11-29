@@ -135,7 +135,8 @@ export function createSession(
       })
     } catch (error) {
       if (expected === generation) {
-        if (port.classify(error) === 'unavailable') {
+        const kind = port.classify(error)
+        if (kind === 'unavailable' || kind === 'rate_limited' || kind === 'rejected') {
           publish({ host: null, navigation: 'unavailable' })
           return
         }
@@ -164,7 +165,7 @@ export function createSession(
           return
         }
         failure(error, expected)
-        if (state.status === 'checking') clear()
+        if (state.status === 'checking') clear('unavailable')
       }
       throw error
     }
@@ -265,7 +266,7 @@ export function createSession(
         accept(tenant, await port.refresh(tenant, token), expected)
         if (state.status === 'authenticated') await loadContext()
       } catch (error) {
-        if (generation === expected) {
+        if (generation === expected && port.classify(error) !== 'rate_limited') {
           clear('unavailable')
           failure(error, generation)
         }
