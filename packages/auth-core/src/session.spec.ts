@@ -32,7 +32,7 @@ function deferred<T>() {
   return { promise, resolve }
 }
 function fixture() {
-  const port: AuthPort = {
+  const port: AuthPort & Required<Pick<AuthPort, 'context'>> = {
     check: vi.fn(async () => envelope()),
     login: vi.fn(async () => envelope()),
     refresh: vi.fn(async () => envelope('b')),
@@ -384,4 +384,21 @@ it('preserves an unconfirmed exit when page caching abandons a dispatched logout
   expect(owner.getSnapshot().logoutOutcome).toBe('unconfirmed')
   await owner.switchTenant(other)
   expect(owner.getSnapshot().logoutOutcome).toBe('idle')
+})
+
+it('restores and rotates a real session when the host has no navigation context', async () => {
+  const { port } = fixture()
+  const { context, ...sessionPort } = port
+  const owner = createSession(sessionPort, { oidcEnabled: false })
+  owners.push(owner)
+
+  await owner.check(tenant)
+  expect(owner.getSnapshot()).toMatchObject({ status: 'authenticated', navigation: 'idle' })
+  await owner.login(tenant, 'user', 'password')
+  await owner.refresh()
+  await owner.logout()
+
+  expect(context).not.toHaveBeenCalled()
+  expect(port.logout).toHaveBeenCalledWith(tenant, 'b'.repeat(64), false)
+  expect(owner.getSnapshot().status).toBe('anonymous')
 })

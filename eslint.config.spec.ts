@@ -12,8 +12,8 @@ async function ruleIds(code: string, file: string): Promise<string[]> {
 }
 
 describe('ESLint package boundaries', () => {
-  it('requires generated MDM operations while preserving ordinary request data', async () => {
-    const file = 'packages/device-access/src/clients/live.ts'
+  it('requires generated DA operations while preserving ordinary request data', async () => {
+    const file = 'packages/device-access/src/clients/enterprise.ts'
     for (const code of [
       'export const send = (transport: {request(): void}) => transport.request()',
       "export const send = (transport: {request(): void}) => transport['request']()",
@@ -24,7 +24,7 @@ describe('ESLint package boundaries', () => {
     ).not.toContain('no-restricted-syntax')
     expect(
       await ruleIds(
-        "import {getApiV1Policies} from '@rss/api/mdm-operations'\nexport const op = getApiV1Policies",
+        "import {getApiV1TenantsByTenantDeviceAccessEnterpriseConfiguration} from '@rss/api/da-operations'\nexport const op = getApiV1TenantsByTenantDeviceAccessEnterpriseConfiguration",
         file,
       ),
     ).not.toContain('no-restricted-imports')

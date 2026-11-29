@@ -1,7 +1,10 @@
-import { createContext, useContext, useSyncExternalStore, type ComponentType } from 'react'
+import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { SessionOwner, AuthenticationFlows } from '@rss/auth-core'
-import type { DeviceAccessClient, SecurityClient } from '@rss/device-access/client'
-import type { Source } from '@rss/device-access/model'
+import type {
+  ApplicationDirectoryClient,
+  DeviceAccessClient,
+  SecurityClient,
+} from '@rss/device-access/client'
 export interface WriteState {
   id: string
   state: 'idle' | 'busy' | 'unknown' | 'accepted'
@@ -9,20 +12,25 @@ export interface WriteState {
   proof: boolean
   review: boolean
 }
-export interface DaRuntime {
+export type DaRuntime = {
   session: SessionOwner
   flows: AuthenticationFlows
-  client: DeviceAccessClient
   security: SecurityClient
   tenant: string
-  source: Source
-  controls: ComponentType | null
   writes: Map<string, WriteState>
-}
+} & (
+  | { source: 'service'; client: ApplicationDirectoryClient }
+  | { source: 'demo'; client: DeviceAccessClient }
+)
 export const DaContext = createContext<DaRuntime | null>(null)
 export function useDa() {
   const value = useContext(DaContext)
   if (!value) throw new Error('DA composition missing')
+  return value
+}
+export function useDemoDa() {
+  const value = useDa()
+  if (value.source !== 'demo') throw new Error('DA demo composition missing')
   return value
 }
 export function identityKey(session: SessionOwner) {

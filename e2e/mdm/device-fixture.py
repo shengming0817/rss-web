@@ -58,10 +58,10 @@ def q(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 browser_module = os.environ.get('MDM_DEVICE_BROWSER_MODULE', 'react-devices-browser.mjs')
-if browser_module not in {'react-devices-browser.mjs', 'react-assets-browser.mjs', 'react-software-browser.mjs', 'react-recovery-browser.mjs', 'react-audit-webhooks-browser.mjs', 'react-policy-browser.mjs', 'react-setup-browser.mjs', 'react-telemetry-browser.mjs', 'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}:
+if browser_module not in {'react-devices-browser.mjs', 'react-assets-browser.mjs', 'react-software-browser.mjs', 'react-recovery-browser.mjs', 'react-audit-webhooks-browser.mjs', 'react-policy-browser.mjs', 'react-setup-browser.mjs', 'react-telemetry-browser.mjs', 'react-execution-access-browser.mjs'}:
     raise RuntimeError('unsupported browser module')
 uses_collector = browser_module not in {
-    'react-device-access-browser.mjs', 'react-devices-browser.mjs',
+    'react-devices-browser.mjs',
     'react-policy-browser.mjs', 'react-software-browser.mjs',
 }
 
@@ -72,7 +72,7 @@ def seed_authority():
     if browser_module == 'react-setup-browser.mjs': rule['grants'] += [dict(operation=p,scope=dict(kind='tenant')) for p in ['runtime_diagnostics_read','storage_configuration_read','storage_configuration_write']]
     if browser_module == 'react-audit-webhooks-browser.mjs':
         rule['grants'] += [dict(operation=o, scope=dict(kind='tenant')) for o in ['webhook_read','webhook_write','webhook_replay','audit_read']] + [dict(operation=o, scope=dict(kind='all_devices')) for o in ['device_control','operation_cancel','device_unmanage']]
-    if browser_module in {'react-policy-browser.mjs', 'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}:
+    if browser_module in {'react-policy-browser.mjs', 'react-execution-access-browser.mjs'}:
         rule['grants'] += [dict(operation=o, scope=dict(kind='all_devices')) for o in ['device_unmanage', 'account_write']]
     if browser_module == 'react-recovery-browser.mjs':
         rule['grants'] += [dict(operation=o, scope=dict(kind='all_devices')) for o in ['device_control','security_operate','configuration_write','account_write']]
@@ -85,11 +85,11 @@ def seed_authority():
         rule['grants'].append(dict(operation='compliance_read', scope=dict(kind='all_devices')))
     if browser_module == 'react-assets-browser.mjs':
         rule['grants'] += [dict(operation=o, scope=dict(kind='tenant')) for o in ['compliance_recompute','inventory_software_write','user_group_read','user_group_write']]
-    if browser_module in {'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}:
+    if browser_module == 'react-execution-access-browser.mjs':
         rule['grants'] += [dict(operation=o, scope=dict(kind='tenant')) for o in ['audit_read','runtime_diagnostics_read']]
         # Explicit authority for disposable HTTP acceptance, never production account initialization.
         rule['grants'] += [dict(operation=o, scope=dict(kind='all_devices')) for o in ['device_control','device_wipe','operation_cancel','configuration_write']]
-    if browser_module in {'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}:
+    if browser_module == 'react-execution-access-browser.mjs':
         rule['grants'] += [dict(operation=o,scope=dict(kind='tenant')) for o in ['enterprise_applications_read','enterprise_applications_write']]
     rule_id = str(uuid.uuid4())
     sql = [f"SET rss.tenant_id = '{tenant}'", f"INSERT INTO mdm_access.authorization_rules(tenant_id,instance,id,revision,document) VALUES('{tenant}','{INSTANCE}','{rule_id}',1,{q(json.dumps(rule))}::jsonb)"]
@@ -100,7 +100,7 @@ def seed():
     tenant = TENANTS[0]
     sql = [installation_sql(), f"SET rss.tenant_id = '{tenant}'"]
     devices = [('4cb04b2e-9edb-5fe4-9c31-20e82ea7cef8','mdm','mdm.windows'), ('d452e3d0-e318-53fa-84f0-10447d70893a','agent','agent.builtin'), ('ce1bacfb-5e6f-54bf-875e-a40f1f598569','mdm','mdm.windows')]
-    if browser_module in {'react-devices-browser.mjs', 'react-recovery-browser.mjs', 'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}: devices.append(('d8befebe-00eb-524f-a5c4-81613bb0a344','mdm','mdm.apple'))
+    if browser_module in {'react-devices-browser.mjs', 'react-recovery-browser.mjs', 'react-execution-access-browser.mjs'}: devices.append(('d8befebe-00eb-524f-a5c4-81613bb0a344','mdm','mdm.apple'))
     devices += [(str(uuid.uuid5(uuid.NAMESPACE_URL, f'rss-web/device-browser/extra-{index:02}')), 'agent', 'agent.builtin') for index in range(24)]
     for device, channel, source in devices:
         grant, request, credential = [str(uuid.uuid4()) for _ in range(3)]
@@ -174,7 +174,7 @@ def start(binary, initialized, log, expected=200):
 
 try:
     environment.reset()
-    os.environ['MDM_WEB_ROOT'] = str(WEB/('apps/device-access/dist' if browser_module == 'react-device-access-browser.mjs' else 'apps/mdm/dist'))
+    os.environ['MDM_WEB_ROOT'] = str(WEB/'apps/mdm/dist')
     initialized = environment.initialize()
     config_path = Path(initialized['configuration'])
     config = json.loads(config_path.read_text())
@@ -267,7 +267,7 @@ try:
         recovery_fixture = importlib.util.module_from_spec(module); module.loader.exec_module(recovery_fixture)
         recovery = recovery_fixture.configure(environment, config, private)
     execution_access = {}
-    if browser_module in {'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}:
+    if browser_module == 'react-execution-access-browser.mjs':
         module = importlib.util.spec_from_file_location('execution_access_fixture', WEB/'e2e/mdm/execution-access-fixture.py')
         execution_access_fixture = importlib.util.module_from_spec(module); module.loader.exec_module(execution_access_fixture)
         execution_access = execution_access_fixture.configure(environment, config, private)
@@ -321,7 +321,7 @@ try:
     private(config_path, config)
     phase = 'readiness'
     audit_journey = browser_module == 'react-audit-webhooks-browser.mjs'
-    management_only = audit_journey or browser_module in {'react-execution-access-browser.mjs', 'react-device-access-browser.mjs', 'react-devices-browser.mjs'}
+    management_only = audit_journey or browser_module in {'react-execution-access-browser.mjs', 'react-devices-browser.mjs'}
     backend_readiness = start(binary, initialized, log, expected=None if management_only else 200)
     if browser_module == 'react-telemetry-browser.mjs':
         phase = 'telemetry-storage-admission'
@@ -355,7 +355,7 @@ try:
     operator.login(TENANTS[0], 'admin', (environment.root/'account-password').read_text())
     phase = 'seed'
     seed()
-    if browser_module in {'react-execution-access-browser.mjs', 'react-device-access-browser.mjs'}:
+    if browser_module == 'react-execution-access-browser.mjs':
         execution_access_fixture.seed(environment, execution_access, TENANTS[0], INSTANCE, ADMIN)
     if browser_module == 'react-assets-browser.mjs':
         phase = 'manual-array-seed'
@@ -477,7 +477,7 @@ except BaseException as error:
                 print(json.dumps(dict(phase='readiness-components', components=[{key: component[key] for key in ('name','readiness','health','reasons')} for component in diagnostic_snapshot['components']])), flush=True)
         except Exception:
             print(json.dumps(dict(phase='readiness-components', result='unavailable')), flush=True)
-    if browser_module in {'react-devices-browser.mjs', 'react-recovery-browser.mjs', 'react-execution-access-browser.mjs', 'react-device-access-browser.mjs', 'react-telemetry-browser.mjs'}:
+    if browser_module in {'react-devices-browser.mjs', 'react-recovery-browser.mjs', 'react-execution-access-browser.mjs', 'react-telemetry-browser.mjs'}:
         diagnostics = subprocess.run(['docker', 'logs', environment.container()], capture_output=True, text=True, timeout=10, pass_fds=lease_fds())
         for line in (diagnostics.stdout + diagnostics.stderr).splitlines():
             if 'ERROR:' not in line:

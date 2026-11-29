@@ -10,6 +10,8 @@
     "./mdm": "./src/mdm.ts",
     "./mdm-limits": "./src/mdm-limits.ts",
     "./device-access": "./src/device-access.ts",
+    "./da-operations": "./src/generated/da/index.ts",
+    "./da-schemas": "./src/generated/da/schemas.ts",
     "./device-access-demo": "./src/device-access-demo.ts",
     "./mdm-query": "./src/mdm-query.ts",
     "./mdm-filter": "./src/mdm-filter.ts",

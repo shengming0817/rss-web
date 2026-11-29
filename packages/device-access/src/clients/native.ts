@@ -1,3 +1,4 @@
+import { getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationResponse as enterpriseConfigurationSchema } from '@rss/api/da-schemas'
 import * as wireSchemas from '@rss/api/mdm-schemas'
 import type { Application, Binding, Computer, Material, Observation, Platform } from '../model'
 import { text, count, uuid, nullable, list, choice, same } from '../model/decode'
@@ -153,17 +154,20 @@ export function nativeMaterial(value: unknown, device: string): Material {
   }
 }
 export function application(value: unknown): Application {
-  if (
-    !wireSchemas.getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationResponse.validateRelyingParty(
-      value,
-    )
-  )
-    throw new Error('Invalid MDM contract')
+  if (!enterpriseConfigurationSchema.validateRelyingParty(value))
+    throw new Error('Invalid DA enterprise configuration')
 
   const v = value
-  const callback = text(v['callback'])
+  const callback = v.callback
   const u = new URL(callback)
-  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash)
+  if (
+    u.href !== callback ||
+    u.protocol !== 'https:' ||
+    u.username ||
+    u.password ||
+    callback.includes('?') ||
+    callback.includes('#')
+  )
     throw new Error('Invalid callback')
   return {
     id: text(v['id'], 64),

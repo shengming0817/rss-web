@@ -17,3 +17,4 @@ specs/
 # Reproducible outputs and the exact producer snapshot are not hand formatted.
 packages/api/src/generated/
 contracts/mdm/http-v1.json
+contracts/da/http-browser.json

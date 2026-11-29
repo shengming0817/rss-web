@@ -37,7 +37,10 @@ export async function loadHostConfig(
   })
 }
 export { createIdentityTransport }
-export function createAuthPort(transport: HttpTransport): AuthPort {
+export function createAuthPort(
+  transport: HttpTransport,
+  { hostContext: includeHostContext = true }: { hostContext?: boolean } = {},
+): AuthPort {
   const headers = (csrf?: string) => ({
     'X-Identity-Request': '1',
     ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
@@ -92,14 +95,16 @@ export function createAuthPort(transport: HttpTransport): AuthPort {
         headers: headers(csrf),
         successStatus: 204,
       }),
-    context: (tenant) =>
-      transport.request({
-        method: 'GET',
-        path: '/api/v1/identity-host/tenants/{tenant}/context',
-        pathParams: { tenant: uuid(tenant) },
-        successStatus: 200,
-        decode: hostContext,
-      }),
+    ...(includeHostContext && {
+      context: (tenant: string) =>
+        transport.request({
+          method: 'GET',
+          path: '/api/v1/identity-host/tenants/{tenant}/context',
+          pathParams: { tenant: uuid(tenant) },
+          successStatus: 200,
+          decode: hostContext,
+        }),
+    }),
     security: (tenant) => read(tenant, 'session/security', sessionSecurity),
     providers: (tenant) =>
       read(tenant, 'login-options', (value) =>

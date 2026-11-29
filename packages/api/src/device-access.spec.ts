@@ -1,44 +1,83 @@
-import { getApiV1TenantsByTenantDevicesByDeviceDeviceAccess } from './generated/mdm'
+import {
+  getApiV1TenantsByTenantDeviceAccessEnterpriseConfiguration as listEnterpriseConfigurations,
+  getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationById as readEnterpriseConfiguration,
+} from './generated/da'
 import { it, expect, vi } from 'vitest'
 import axios from 'axios'
 import AxiosMockAdapter from 'axios-mock-adapter'
-import { createDeviceAccessTransport } from './device-access'
+import { createDeviceAccessTransport, loadDeviceAccessHostConfig } from './device-access'
 import { createDeviceAccessDemoTransport } from './device-access-demo'
-it('separates public DA routes from explicit demo and credential transports', async () => {
-  const instance = axios.create(),
-    mock = new AxiosMockAdapter(instance),
-    spy = vi.spyOn(axios, 'create').mockReturnValueOnce(instance),
-    transport = createDeviceAccessTransport()
+it('uses the generated DA reads and exact host configuration on one origin', async () => {
+  const instance = axios.create()
+  const mock = new AxiosMockAdapter(instance)
+  const spy = vi.spyOn(axios, 'create').mockReturnValueOnce(instance)
+  const transport = createDeviceAccessTransport()
   spy.mockRestore()
-  mock.onAny().reply(200, { items: [], nextCursor: null }, { 'Content-Type': 'application/json' })
-  await getApiV1TenantsByTenantDevicesByDeviceDeviceAccess(transport, {
-    pathParams: {
-      tenant: '11111111-1111-4111-8111-111111111111',
-      device: '33333333-3333-4333-8333-333333333333',
+  const tenant = '11111111-1111-4111-8111-111111111111'
+  const canonicalOrigin = 'https://da.example.test'
+  const base = `/api/v1/tenants/${tenant}/device-access/enterprise/configuration`
+  const row = {
+    id: 'rp:app',
+    kind: 'relying_party',
+    value: {
+      id: 'app',
+      revision: 1,
+      enabled: true,
+      callback: 'https://app.example.test/callback',
+      targetFingerprint: 'a'.repeat(64),
+      capabilities: ['native_key'],
     },
+  }
+  const json = { 'content-type': 'application/json' }
+  mock.onGet('/api/v1/da-host/config.json').reply(200, {
+    tenant,
+    canonicalOrigin,
+    oidcEnabled: false,
   })
-  expect(mock.history.get[0]?.url).toBe(
-    '/api/v1/tenants/11111111-1111-4111-8111-111111111111/devices/33333333-3333-4333-8333-333333333333/device-access',
-  )
+  mock.onGet(base).reply(200, { items: [row], nextCursor: null }, json)
+  mock.onGet(base + '/rp%3Aapp').reply(200, row, json)
+  expect(await loadDeviceAccessHostConfig(transport, canonicalOrigin)).toEqual({
+    tenant,
+    canonicalOrigin,
+    oidcEnabled: false,
+  })
   await expect(
-    getApiV1TenantsByTenantDevicesByDeviceDeviceAccess(transport, {
-      pathParams: { tenant: '11111111-1111-4111-8111-111111111111', device: 'space device' },
-    }),
-  ).rejects.toMatchObject({ cause: 'client' })
-  for (const path of [
-    '/api/da-demo/computers',
-    '/api/v1/identity/tenants/a/login',
-    '/api/v1/agent/runtime/tasks',
-    'https://example.test',
-  ])
+    loadDeviceAccessHostConfig(transport, 'https://other.example.test'),
+  ).rejects.toThrow()
+  await expect(
+    listEnterpriseConfigurations(transport, { pathParams: { tenant } }),
+  ).resolves.toEqual({
+    items: [row],
+    nextCursor: null,
+  })
+  await expect(
+    readEnterpriseConfiguration(transport, { pathParams: { tenant, id: 'rp:app' } }),
+  ).resolves.toEqual(row)
+  for (const [body, cause, code] of [
+    [{ code: 'invalid_credential' }, 'wire', 'invalid_credential'],
+    [{ code: 'invalid_identity' }, 'wire', 'invalid_identity'],
+    [{ code: 'insufficient_privilege' }, 'protocol', 'INVALID_RESPONSE'],
+    [{ code: 'unknown_error' }, 'protocol', 'INVALID_RESPONSE'],
+    [{ code: 'invalid_identity', extra: true }, 'protocol', 'INVALID_RESPONSE'],
+  ] as const) {
+    mock.onGet(base).reply(401, body, json)
+    mock.onGet(base + '/rp%3Aapp').reply(401, body, json)
+    await expect(
+      listEnterpriseConfigurations(transport, { pathParams: { tenant } }),
+    ).rejects.toMatchObject({ status: 401, cause, code })
+    await expect(
+      readEnterpriseConfiguration(transport, { pathParams: { tenant, id: 'rp:app' } }),
+    ).rejects.toMatchObject({ status: 401, cause, code })
+  }
+  for (const path of [base, '/api/v1/mdm-host/config.json', '/api/da-demo/computers'])
     await expect(
       transport.request({ method: 'GET', path, successStatus: 200, decode: (v) => v }),
     ).rejects.toMatchObject({ cause: 'client' })
   await expect(
     transport.request({
       method: 'GET',
-      path: '/api/v1/tenants/{tenant}/devices',
-      headers: { Authorization: 'not permitted' },
+      path: '/api/v1/da-host/config.json',
+      headers: { Authorization: 'denied' },
       successStatus: 200,
       decode: (v) => v,
     }),

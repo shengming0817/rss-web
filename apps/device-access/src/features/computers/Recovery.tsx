@@ -4,14 +4,14 @@ import { QueryRows } from '@rss/core'
 import { materialColumns } from '@rss/device-access/client'
 import type { Computer, Material, OriginalOperation } from '@rss/device-access/model'
 import { AccessAutomationStatus, RecoveryMetadataSummary } from '@rss/device-access/components'
-import { identityKey, useDa } from '../../context'
+import { identityKey, useDemoDa } from '../../context'
 import { useDirectory } from '../../services/directory'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
 import { errorMessage } from '../../services/status'
 import { DirectoryControls, Json, ReadState, Unavailable, WriteStatus } from '../../ui/common'
 export function RecoveryPanel({ device }: { device: Computer }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     [locator, setLocator] = useState<{ id: string; version: number } | null>(null)
   const directory = useDirectory(
     materialColumns,
@@ -84,7 +84,7 @@ function MaterialDialog({
   material: Material
   close: () => void
 }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     identity = identityKey(r.session),
     scope = `${identity}/${device.id}/${m.id}/${m.version}/${m.subject.binding}/${m.subject.bindingGeneration}`
   const live = useRef(scope)

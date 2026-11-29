@@ -10,14 +10,16 @@ export function errorMessage(e: unknown): string {
   if (e instanceof CapabilityUnavailable)
     return '当前能力尚未接入。演示入口提供明确标识的接口数据。'
   if (isRssApiError(e)) {
-    if (e.status === 401) return '会话已失效，请重新登录。'
-    if (e.code === 'reauthentication_required' || e.code === 'reauthentication_failed')
-      return '需要重新认证。完成认证后请明确提交，不会自动重试。'
-    if (e.status === 403) return '当前账号没有此操作权限。'
-    if (e.status === 409) return '内容已变化，请读取当前值并重新核对。'
-    if (e.status === 404) return '没有找到已授权的对象；这不能证明原写入失败。'
-    if (e.status === 400) return '输入或当前操作条件不符合要求。'
     if (e.cause === 'aborted') return '操作已取消；已发出的写入结果仍需核对。'
+    if (e.cause === 'wire') {
+      if (e.status === 401) return '会话已失效，请重新登录。'
+      if (e.code === 'reauthentication_required' || e.code === 'reauthentication_failed')
+        return '需要重新认证。完成认证后请明确提交，不会自动重试。'
+      if (e.status === 403) return '当前账号没有此操作权限。'
+      if (e.status === 409) return '内容已变化，请读取当前值并重新核对。'
+      if (e.status === 404) return '没有找到已授权的对象；这不能证明原写入失败。'
+      if (e.status === 400) return '输入或当前操作条件不符合要求。'
+    }
   }
   if (e instanceof DOMException && ['NotAllowedError', 'AbortError'].includes(e.name))
     return '浏览器认证已取消、拒绝或过期。'

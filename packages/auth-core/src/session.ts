@@ -115,6 +115,7 @@ export function createSession(
     else if (kind === 'unavailable' || kind === 'protocol') clear('unavailable')
   }
   async function loadContext() {
+    if (!port.context) return
     const { tenant } = credentials()
     const expected = generation
     publish({ host: null, navigation: 'loading' })

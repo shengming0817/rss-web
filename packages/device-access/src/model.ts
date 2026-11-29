@@ -100,6 +100,7 @@ export interface Application {
   callback: string
   capabilities: ('native_key' | 'password')[]
 }
+export type ApplicationDetail = Application & { targetFingerprint?: string }
 export type ApplicationInput = Omit<Application, 'revision'> & {
   operationId: string
   expectedRevision: number

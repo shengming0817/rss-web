@@ -1,32 +1,29 @@
 import { createIdentityTransport } from '@rss/api/identity'
-import { createDeviceAccessTransport } from '@rss/api/device-access'
-import { loadMdmHostConfig, mdmTenantFromPath } from '@rss/api/mdm'
+import { createDeviceAccessTransport, loadDeviceAccessHostConfig } from '@rss/api/device-access'
 import { createFlows } from '@rss/auth-core'
-import { loadHostConfig } from '@rss/auth-http'
 import { createDeviceAccess } from './bootstrap'
 
 const { origin, pathname } = window.location
 let login: string | undefined
 async function start() {
-  const identity = createIdentityTransport()
-  const [config, host] = await Promise.all([
-    loadHostConfig(identity, origin),
-    loadMdmHostConfig(createDeviceAccessTransport(), origin),
-  ])
+  const transport = createDeviceAccessTransport()
+  const config = await loadDeviceAccessHostConfig(transport, origin)
   const flows = createFlows(window.sessionStorage)
+  const prefix = `/tenants/${config.tenant}`
   if (pathname === '/auth/resume' || pathname === '/auth/error') {
     const flow = flows.take()
-    if (!config.oidcEnabled || !flow || flow.kind === 'link') throw new Error('Invalid flow')
-    const tenant = mdmTenantFromPath(`/tenants/${flow.tenant}`, host.managementTenant)
-    if (!tenant) throw new Error('Invalid tenant locator')
-    login = `/tenants/${tenant}/login`
+    if (!config.oidcEnabled || !flow || flow.tenant !== config.tenant || flow.kind === 'link')
+      throw new Error('Invalid flow')
+    login = prefix + '/login'
     if (pathname === '/auth/error') throw new Error('Authentication failed')
-    await createDeviceAccess(identity, config, tenant, flows).mount(flow.kind)
+    await createDeviceAccess(createIdentityTransport(), config, config.tenant, flows).mount(
+      flow.kind,
+    )
     return
   }
-  const tenant = mdmTenantFromPath(pathname, host.managementTenant)
-  if (!tenant) throw new Error('Invalid tenant locator')
-  await createDeviceAccess(identity, config, tenant, flows).mount()
+  if (pathname !== prefix && !pathname.startsWith(prefix + '/'))
+    throw new Error('Invalid tenant locator')
+  await createDeviceAccess(createIdentityTransport(), config, config.tenant, flows).mount()
 }
 void start().catch(() => {
   const root = document.getElementById('app')

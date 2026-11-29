@@ -17,8 +17,8 @@ import {
   nativeAccountLabel,
   nativeBindingObservations,
   nativeBinding,
-  nativeComputer,
   nativeMaterial,
+  nativeComputer,
 } from './native'
 const record = (value: unknown) => object(value)
 const optionalRecord = (value: unknown) => nullable(value, record)
@@ -183,17 +183,9 @@ export function computerDirectory(value: unknown, query: DirectoryQuery): Direct
   return page
 }
 
-export function bindingDetail(value: unknown, device: string): Binding {
-  const row = projectedRow(value, bindingFields)
-  return nativeBinding(row, device)
-}
-export function materialDetail(value: unknown, device: string): Material {
-  const row = projectedRow(value, materialFields)
-  return nativeMaterial(row, device)
-}
-export function applicationDetail(value: unknown, record: string): Application {
+export function applicationDetail(value: unknown, record: string) {
   const row = projectedRow(value, applicationFields)
   same(row.id, record)
   same(row.id, 'rp:' + row.value.id)
-  return application(row.value)
+  return row.value
 }

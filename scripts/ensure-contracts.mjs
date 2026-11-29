@@ -8,13 +8,17 @@ import { setTimeout, clearTimeout } from 'node:timers'
 
 const root = new URL('../', import.meta.url)
 const directory = new URL('packages/api/src/generated/', root)
-const target = new URL('mdm/', directory)
+const targets = ['mdm/', 'da/'].map((name) => new URL(name, directory))
+const outputCounts = () =>
+  Promise.all(targets.map(async (target) => (await readdir(target)).length))
 const stamp = new URL('.mdm-inputs.json', directory)
 const lock = new URL('.mdm-lock', directory)
 const hash = createHash('sha256')
 for (const path of [
   'contracts/mdm/source.json',
   'contracts/mdm/http-v1.json',
+  'contracts/da/source.json',
+  'contracts/da/http-browser.json',
   'scripts/contract-source.mjs',
   'scripts/generate-contracts.mjs',
   'scripts/ensure-contracts.mjs',
@@ -58,12 +62,15 @@ async function current() {
   try {
     if (!owner && (await readFile(lock, 'utf8').catch(() => null)) !== null) return false
     const previous = JSON.parse(await readFile(stamp, 'utf8'))
-    return previous.fingerprint === fingerprint && (await readdir(target)).length === previous.files
+    return (
+      previous.fingerprint === fingerprint &&
+      (await outputCounts()).every((files, index) => files === previous.files[index])
+    )
   } catch {
     return false
   }
 }
-async function generate(check = false) {
+async function generate(da, check = false) {
   checkInterrupted()
   let timeout
   try {
@@ -72,6 +79,7 @@ async function generate(check = false) {
         process.execPath,
         [
           fileURLToPath(new URL('scripts/generate-contracts.mjs', root)),
+          ...(da ? ['--da'] : []),
           ...(check ? ['--check'] : []),
         ],
         { cwd: fileURLToPath(root), stdio: 'inherit', detached: process.platform !== 'win32' },
@@ -119,12 +127,16 @@ try {
       await unlink(stamp).catch((error) => {
         if (error.code !== 'ENOENT') throw error
       })
-      await generate()
+      await generate(false)
+      await generate(true)
       checkInterrupted()
-      await writeFile(stamp, JSON.stringify({ fingerprint, files: (await readdir(target)).length }))
+      await writeFile(stamp, JSON.stringify({ fingerprint, files: await outputCounts() }))
     }
   }
-  if (process.argv.includes('--check')) await generate(true)
+  if (process.argv.includes('--check')) {
+    await generate(false, true)
+    await generate(true, true)
+  }
 } finally {
   if (owner) {
     await owner.close()

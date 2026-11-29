@@ -12,13 +12,17 @@ import standaloneCode from 'ajv/dist/standalone/index.js'
 import { compile } from 'json-schema-to-typescript'
 import { build } from 'esbuild'
 import { format, resolveConfig } from 'prettier'
-import { contractSource } from './contract-source.mjs'
+import { contractSource, daContractSource } from './contract-source.mjs'
 
 const root = new URL('../', import.meta.url)
-const target = new URL('packages/api/src/generated/mdm/', root)
+const da = process.argv.includes('--da')
+const target = new URL(
+  da ? 'packages/api/src/generated/da/' : 'packages/api/src/generated/mdm/',
+  root,
+)
 const checking = process.argv.includes('--check')
 const formatting = await resolveConfig(fileURLToPath(new URL('package.json', root)))
-const { document, source } = await contractSource(root)
+const { document, source } = await (da ? daContractSource(root) : contractSource(root))
 const outputFiles = new Set()
 const digest = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const schemas = { ...document.schemas }
@@ -499,7 +503,7 @@ const unavailable = endpoints
       )
     }),
   )
-if (unavailable.length !== 1)
+if (!da && unavailable.length !== 1)
   throw new Error('Expected a unique GET /readyz unavailable observation')
 const isResult = (response) => response.status < 400 || response === unavailable[0]
 const responseName = (response) =>

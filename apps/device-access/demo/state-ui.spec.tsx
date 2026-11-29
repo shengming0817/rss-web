@@ -5,16 +5,17 @@ import { createSession, type AuthPort } from '@rss/auth-core'
 import { decodeIdentityError } from '@rss/api/identity'
 import { decodeMdmError } from '@rss/api/mdm'
 import { CredentialWriteNotDispatched } from '@rss/device-access/model'
-import { DaContext, identityKey, type DaRuntime } from '../context'
-import { useRead } from './read'
-import { useMutation } from './mutation'
-import { useDirectory } from './directory'
-import { useRevisionReview } from './revision-review'
+import { DaContext, identityKey, type DaRuntime } from '../src/context'
+import { useRead } from '../src/services/read'
+import { useMutation } from '../src/services/mutation'
+import { useDirectory } from '../src/services/directory'
+import { useRevisionReview } from '../src/services/revision-review'
 import { Presentation } from '@rss/core'
-import { AccountsPanel } from '../features/computers/Panels'
-import { Applications } from '../features/applications/Applications'
-import { AccountSecurity } from '../features/account-security/AccountSecurity'
-import { errorMessage, uncertain, needsProof } from './status'
+import { AccountsPanel } from '../src/features/computers/Panels'
+import { ApplicationEditor } from './ApplicationEditor'
+import { Applications } from '../src/features/applications/Applications'
+import { AccountSecurity } from '../src/features/account-security/AccountSecurity'
+import { errorMessage, uncertain, needsProof } from '../src/services/status'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const tenant = '11111111-1111-4111-8111-111111111111',
   id = '22222222-2222-4222-8222-222222222222'
@@ -50,7 +51,7 @@ async function runtime() {
   )
   await session.login(tenant, 'user', 'secret')
   owners.push(session)
-  return { session, writes: new Map() } as unknown as DaRuntime
+  return { session, writes: new Map(), source: 'demo' } as unknown as DaRuntime
 }
 async function harness<T>(r: DaRuntime, work: () => T) {
   let output!: T
@@ -292,6 +293,12 @@ it('requires explicit adoption of a reread CAS version and preserves a separate 
 })
 it('gives closed error classifications', () => {
   expect(errorMessage(new Error('SECRET'))).not.toContain('SECRET')
+  expect(errorMessage(decodeIdentityError(401, { code: 'invalid_credential' }))).toBe(
+    '会话已失效，请重新登录。',
+  )
+  expect(errorMessage(decodeIdentityError(401, { code: 'unknown_error' }))).toBe(
+    '暂时无法确认结果。请重新读取；写操作不会自动重放。',
+  )
   expect(uncertain(new Error())).toBe(true)
   expect(uncertain(new CredentialWriteNotDispatched('cancelled'))).toBe(false)
   expect(needsProof(decodeIdentityError(403, { code: 'reauthentication_required' }))).toBe(true)
@@ -487,7 +494,7 @@ it.each(['binding', 'application'] as const)(
                   }}
                 />
               ) : (
-                <Applications />
+                <Applications editor={ApplicationEditor} />
               )}
             </Presentation>
           </DaContext.Provider>,

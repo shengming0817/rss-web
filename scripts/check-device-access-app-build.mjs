@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
-const root = resolve(process.argv[2] ?? 'apps/device-access/dist')
+const root = resolve(process.argv[2] ?? process.env.RSS_DA_BUILD_DIR ?? 'apps/device-access/dist')
 if (!readFileSync(resolve(root, 'index.html'), 'utf8').includes('<title>RSS Device Access</title>'))
   throw new Error('Wrong DA product')
 function scan(dir) {

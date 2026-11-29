@@ -237,14 +237,14 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/device-access/src/clients/live.ts'],
+    files: ['packages/device-access/src/clients/enterprise.ts'],
     rules: {
       'no-restricted-syntax': [
         'error',
         {
           selector:
             "CallExpression[callee.type='MemberExpression'][callee.property.name='request'], CallExpression[callee.type='MemberExpression'][callee.computed=true][callee.property.value='request']",
-          message: 'Production MDM HTTP calls must use generated operations.',
+          message: 'Production DA HTTP calls must use the fixed DA generated operations.',
         },
       ],
     },
@@ -336,8 +336,7 @@ export default tseslint.config(
       'no-restricted-imports': boundaryRule(
         [
           {
-            regex:
-              '^@rss/(?!api/(?:identity|mdm|mdm-query|mdm-operations|mdm-types|mdm-validators|mdm-schemas)$)',
+            regex: '^@rss/(?!api/(?:identity|da-operations|da-schemas|mdm-query|mdm-schemas)$)',
             message: 'The domain owns no session or application composition.',
           },
         ],

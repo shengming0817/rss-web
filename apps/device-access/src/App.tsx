@@ -5,11 +5,8 @@ import { Alert, Button, Card, Form, Input, Layout, Menu, Select, Space, Switch }
 import { usePresentation } from '@rss/core'
 import type { AuthenticationFlows, Provider, SessionOwner } from '@rss/auth-core'
 import { errorMessage } from './services/status'
-import { ComputerList, ComputerDetail } from './features/computers/Computers'
-import { Applications } from './features/applications/Applications'
-import { Configurations } from './features/login-configurations/Configurations'
+import { Applications, type ApplicationEditorProps } from './features/applications/Applications'
 import { AccountSecurity } from './features/account-security/AccountSecurity'
-import { Audit } from './features/audit/Audit'
 function Login({
   session,
   tenant,
@@ -140,32 +137,30 @@ function Overview() {
   return (
     <>
       <h1>Device Access</h1>
-      <p>计算机访问、账户绑定、企业 Passkey 与恢复材料管理。</p>
-      <Alert
-        type="info"
-        title="跨计算机汇总尚未接入"
-        description="当前目录结果不代表全组织数量或成功率。服务端受理、设备接收与实际效果分别核对。"
-      />
       <Space wrap>
-        <Link to="/computers">计算机目录</Link>
         <Link to="/applications">企业应用</Link>
         <Link to="/security">账户安全</Link>
       </Space>
     </>
   )
 }
+export interface DaDemoPresentation {
+  controls: ComponentType
+  pages: ReadonlyArray<{ path: string; title?: string; component: ComponentType }>
+  applicationEditor: ComponentType<ApplicationEditorProps>
+}
 export function App({
   session,
   tenant,
   oidc,
-  controls: Controls,
+  demo,
   flows,
   status,
 }: {
   session: SessionOwner
   tenant: string
   oidc: boolean
-  controls: ComponentType | null
+  demo?: DaDemoPresentation | undefined
   flows: AuthenticationFlows
   status?: string
 }) {
@@ -173,6 +168,7 @@ export function App({
     location = useLocation(),
     presentation = usePresentation()
   const [error, setError] = useState('')
+  const Controls = demo?.controls
   useEffect(() => {
     const activity = (event: Event) => {
       if (event.isTrusted && !document.hidden && session.getSnapshot().status === 'authenticated')
@@ -237,11 +233,9 @@ export function App({
     )
   const links = [
     ['/', '概览'],
-    ['/computers', '计算机'],
-    ['/configurations', '登录配置'],
     ['/applications', '企业应用'],
     ['/security', '账户安全'],
-    ['/audit', '审计'],
+    ...(demo?.pages.flatMap(({ path, title }) => (title ? [[path, title]] : [])) ?? []),
   ]
   const workspace = (
     <Layout className="da-surface">
@@ -285,15 +279,14 @@ export function App({
         <Routes>
           <Route path="/" element={<Overview />} />
           <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/computers" element={<ComputerList />} />
-          <Route path="/computers/:deviceId/:tab?" element={<ComputerDetail />} />
-          <Route path="/applications" element={<Applications />} />
-          <Route path="/configurations" element={<Configurations />} />
+          <Route path="/applications" element={<Applications editor={demo?.applicationEditor} />} />
           <Route
             path="/security"
             element={<AccountSecurity key={state.session?.id} oidc={oidc} />}
           />
-          <Route path="/audit" element={<Audit />} />
+          {demo?.pages.map(({ path, component: Page }) => (
+            <Route key={path} path={path} element={<Page />} />
+          ))}
           <Route
             path="*"
             element={

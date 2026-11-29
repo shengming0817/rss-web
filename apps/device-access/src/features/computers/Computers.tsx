@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button, Drawer, Space, Tabs, Tag } from 'antd'
 import { QueryRows } from '@rss/core'
 import { computerColumns } from '@rss/device-access/client'
-import { useDa } from '../../context'
+import { useDemoDa } from '../../context'
 import { useDirectory } from '../../services/directory'
 import { useRead } from '../../services/read'
 import { label, utc } from '../../services/status'
@@ -12,7 +12,7 @@ import { readSearchLocation, listLocation } from './list-location'
 import { AccountsPanel, AssetsPanel, PasskeysPanel, StatusPanel } from './Panels'
 import { RecoveryPanel } from './Recovery'
 export function ComputerList() {
-  const r = useDa(),
+  const r = useDemoDa(),
     location = useLocation(),
     navigate = useNavigate(),
     [quick, setQuick] = useState<string | null>(null)
@@ -161,7 +161,7 @@ export function ComputerWorkspace({
   compact?: boolean
   onExpand?: (tab: string) => void
 }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     location = useLocation(),
     navigate = useNavigate(),
     [previewTab, setPreviewTab] = useState('status')

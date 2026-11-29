@@ -58,6 +58,8 @@
 !contracts/
 !contracts/mdm/
 !contracts/mdm/*.json
+!contracts/da/
+!contracts/da/*.json
 !.prettierrc
 !scripts/contract-source.mjs
 !scripts/generate-contracts.mjs

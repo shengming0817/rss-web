@@ -3,14 +3,14 @@ import { Alert, Button, Input, Modal, Select, Space, Steps, Switch } from 'antd'
 import { comparison } from '@rss/api/mdm-query'
 import { computerColumns } from '@rss/device-access/client'
 import type { Configuration, ConfigurationInput, Person } from '@rss/device-access/model'
-import { identityKey, useDa } from '../../context'
+import { identityKey, useDemoDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useDirectory } from '../../services/directory'
 import { useRevisionReview } from '../../services/revision-review'
 import { useMutation } from '../../services/mutation'
 import { DirectoryControls, Json, ReadState, Unavailable, WriteStatus } from '../../ui/common'
 export function Configurations() {
-  const r = useDa(),
+  const r = useDemoDa(),
     [cursor, setCursor] = useState<string | null>(null),
     [locator, setLocator] = useState<string | null>(null),
     [creating, setCreating] = useState(false)
@@ -115,7 +115,7 @@ function ConfigurationEditor({
   close: () => void
   saved: () => void
 }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     [id] = useState(existing?.id ?? crypto.randomUUID()),
     [step, setStep] = useState(0),
     [name, setName] = useState(existing?.name ?? ''),

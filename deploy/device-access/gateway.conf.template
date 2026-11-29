@@ -1,0 +1,78 @@
+worker_processes auto;
+pid /tmp/nginx.pid;
+# Request-scoped error logging can include the OIDC callback query.
+error_log stderr crit;
+events { worker_connections 1024; }
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log off;
+    server_tokens off;
+    client_body_temp_path /tmp/client_body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    map "$request_method:$uri" $da_web_api {
+        default 0;
+        ~^GET:/api/v1/identity/tenants/[^/]+/(?:session|session/security|login-options|webauthn/credentials)$ 1;
+        ~^POST:/api/v1/identity/tenants/[^/]+/(?:login|session/(?:refresh|reauthenticate|logout))$ 1;
+        ~^POST:/api/v1/identity/tenants/[^/]+/oidc/[^/]+/(?:login|step-up)$ 1;
+        ~^POST:/api/v1/identity/tenants/[^/]+/webauthn/(?:register/(?:begin|finish)|authenticate/(?:begin|finish)|[^/]+/cancel|credentials/[^/]+/remove)$ 1;
+        "GET:/api/v1/identity/oidc/callback" 1;
+        "HEAD:/api/v1/identity/oidc/callback" 1;
+        ~^GET:/api/v1/tenants/[^/]+/device-access/enterprise/configuration(?:/[^/]+)?$ 1;
+    }
+    map "$uri:$status" $da_callback_cache {
+        default "";
+        ~^/api/v1/identity/oidc/callback:(?:502|504)$ no-store;
+    }
+    map $da_callback_cache $da_callback_referrer {
+        default "";
+        no-store no-referrer;
+    }
+
+    server {
+        listen 8443 ssl;
+        server_name _;
+        ssl_certificate /run/da/tls.crt;
+        ssl_certificate_key /run/da/tls.key;
+        root /usr/share/nginx/html;
+        if ($http_host != "@DA_AUTHORITY@") { return 421; }
+
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" always;
+        add_header Cache-Control $da_callback_cache always;
+        add_header Referrer-Policy $da_callback_referrer always;
+
+        location = /api/v1/da-host/config.json {
+            alias /run/da/config.json;
+            default_type application/json;
+            expires -1;
+        }
+        location ^~ /api/ {
+            if ($http_authorization != "") { return 403; }
+            if ($http_x_api_key != "") { return 403; }
+            if ($da_web_api = 0) { return 404; }
+            proxy_pass https://@DA_UPSTREAM@;
+            proxy_http_version 1.1;
+            proxy_set_header Host "@DA_AUTHORITY@";
+            proxy_set_header Connection "";
+            proxy_set_header Forwarded "";
+            proxy_set_header X-Forwarded-Host "";
+            proxy_set_header X-Forwarded-For "";
+            proxy_set_header X-Forwarded-Proto "";
+            proxy_ssl_server_name on;
+            proxy_ssl_name @DA_UPSTREAM_NAME@;
+            proxy_ssl_verify on;
+            proxy_ssl_trusted_certificate /run/da/upstream-ca.crt;
+            proxy_intercept_errors off;
+            proxy_redirect off;
+            proxy_next_upstream off;
+        }
+        location /assets/ { try_files $uri =404; }
+        location / { try_files $uri /index.html; }
+        location = /index.html { expires -1; }
+    }
+}

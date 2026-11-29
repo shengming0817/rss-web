@@ -51,7 +51,7 @@ export interface AuthPort {
   refresh(tenant: string, csrf: string): Promise<SessionEnvelope>
   reauthenticate(tenant: string, csrf: string, password: string): Promise<SessionEnvelope>
   logout(tenant: string, csrf: string, all: boolean): Promise<void>
-  context(tenant: string): Promise<HostContext>
+  context?(tenant: string): Promise<HostContext>
   security(tenant: string): Promise<Security>
   providers(tenant: string): Promise<readonly Provider[]>
   beginSso(tenant: string, provider: string, csrf?: string): Promise<string>

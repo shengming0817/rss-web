@@ -1,8 +1,8 @@
 import type { DirectoryQuery } from '@rss/api/mdm-query'
 import type { Challenge } from './clients/security'
-import type { HttpTransport } from '@rss/api/mdm'
 import type {
   Application,
+  ApplicationDetail,
   DirectoryPage,
   ApplicationInput,
   Assignment,
@@ -47,7 +47,11 @@ export interface BindingInput {
     | { kind: 'reset_factors' }
     | { kind: 'unbind'; disposition: 'keep' | 'disable' | 'standard' }
 }
-export interface DeviceAccessClient {
+export interface ApplicationDirectoryClient {
+  applications(query: DirectoryQuery, signal: AbortSignal): Promise<DirectoryPage<Application>>
+  readApplication(record: string, signal: AbortSignal): Promise<ApplicationDetail>
+}
+export interface DeviceAccessClient extends ApplicationDirectoryClient {
   capabilities: Capabilities
   computers(query: DirectoryQuery, signal: AbortSignal): Promise<DirectoryPage<Computer>>
   viewComputers(
@@ -121,8 +125,6 @@ export interface DeviceAccessClient {
   readConfiguration(id: string, signal: AbortSignal): Promise<Configuration>
   configuration(input: ConfigurationInput, signal: AbortSignal): Promise<Configuration>
   scopes(signal: AbortSignal): Promise<Person[]>
-  applications(query: DirectoryQuery, signal: AbortSignal): Promise<DirectoryPage<Application>>
-  readApplication(record: string, signal: AbortSignal): Promise<Application>
   application(input: ApplicationInput, signal: AbortSignal): Promise<Application>
   audit(
     device: string | null,
@@ -138,12 +140,7 @@ export interface SecurityClient {
   prove(value: Challenge, signal: AbortSignal): Promise<void>
   cancel(): Promise<void>
 }
-export interface ClientFactoryInput {
-  business: HttpTransport
-  identity: HttpTransport
-  tenant: string
-}
-export { createLiveClient } from './clients/live'
+export { createApplicationDirectoryClient } from './clients/enterprise'
 export { createSecurityClient } from './clients/security'
 
 export type { Challenge } from './clients/security'

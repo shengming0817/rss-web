@@ -9,7 +9,7 @@ import {
   DeviceAccessSummary,
   EnterprisePasskeySummary,
 } from '@rss/device-access/components'
-import { identityKey, useDa } from '../../context'
+import { identityKey, useDemoDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useDirectory } from '../../services/directory'
 import { useMutation } from '../../services/mutation'
@@ -17,7 +17,7 @@ import { useRevisionReview } from '../../services/revision-review'
 import { errorMessage } from '../../services/status'
 import { DirectoryControls, Json, ReadState, Unavailable, WriteStatus } from '../../ui/common'
 export function StatusPanel({ device }: { device: Computer }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     reader = useRead((signal) => r.client.bindings(device.id, {}, signal), device.id)
   return (
     <>
@@ -31,7 +31,7 @@ export function StatusPanel({ device }: { device: Computer }) {
   )
 }
 export function AssetsPanel({ device }: { device: Computer }) {
-  const r = useDa()
+  const r = useDemoDa()
   return r.client.capabilities.assignment.available ? (
     <AssetEditor device={device} />
   ) : (
@@ -39,7 +39,7 @@ export function AssetsPanel({ device }: { device: Computer }) {
   )
 }
 function AssetEditor({ device }: { device: Computer }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     reader = useRead(
       async (signal) => ({
         assignment: await r.client.assignment(device.id, signal),
@@ -152,7 +152,7 @@ function AssetEditor({ device }: { device: Computer }) {
   )
 }
 export function PasskeysPanel({ device }: { device: Computer }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     [cursor, setCursor] = useState<string | null>(null),
     [selected, setSelected] = useState<PasskeyRecord | null>(null),
     [search, setSearch] = useState('')
@@ -207,7 +207,7 @@ export function PasskeysPanel({ device }: { device: Computer }) {
   )
 }
 export function AccountsPanel({ device }: { device: Computer }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     [locator, setLocator] = useState<string | null>(null),
     [creating, setCreating] = useState(false)
   const directory = useDirectory(
@@ -286,7 +286,7 @@ function BindingEditor({
   close: () => void
   saved: () => void
 }) {
-  const r = useDa(),
+  const r = useDemoDa(),
     id = existing?.id ?? 'new',
     [principal, setPrincipal] = useState(existing?.principal ?? ''),
     [instance, setInstance] = useState(existing?.instance ?? ''),

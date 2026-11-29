@@ -7,7 +7,7 @@ export default defineConfig({
     name: 'device-access-app',
     root: fileURLToPath(new URL('.', import.meta.url)),
     environment: 'jsdom',
-    include: ['src/**/*.spec.ts', 'src/**/*.spec.tsx', 'demo/**/*.spec.ts'],
+    include: ['src/**/*.spec.ts', 'src/**/*.spec.tsx', 'demo/**/*.spec.ts', 'demo/**/*.spec.tsx'],
     coverage: {
       provider: 'v8',
       include: ['src/services/*.ts', 'src/config.ts'],

@@ -50,7 +50,7 @@
     "test:mdm:react-setup-browser": "node e2e/mdm/react-setup-run.mjs",
     "test:mdm:react-diagnostics-demo-browser": "node e2e/mdm/react-diagnostics-demo-run.mjs",
     "test:identity:browser": "node e2e/identity/run.mjs --browser",
-    "test:device-access:browser": "node e2e/mdm/react-execution-access-run.mjs --standalone-da"
+    "test:device-access:browser": "node e2e/device-access/run.mjs"
   },
   "lint-staged": {
     "*.{json,md,css,scss,yaml,yml}": [
