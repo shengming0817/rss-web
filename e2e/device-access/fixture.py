@@ -241,6 +241,15 @@ http {
                       protection=dict(active_file=RUNTIME + '/protection', historical_files=[],
                                       fingerprint_file=RUNTIME + '/fingerprint'),
                       cursor_key_file=RUNTIME + '/cursor')
+        # Enable the real custody owner for the empty materials directory; no material or receipt is seeded.
+        write(runtime / 'recovery.key', secrets.token_bytes(32))
+        command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+                '-subj', '/CN=DA recovery fixture', '-keyout', runtime / 'recovery-recipient.key',
+                '-out', runtime / 'recovery-recipient.crt')
+        (runtime / 'recovery-recipient.key').chmod(0o600)
+        config['recovery'] = dict(active_key='browser', key_files={'browser': RUNTIME + '/recovery.key'},
+            recipients=[dict(certificate_file=RUNTIME + '/recovery-recipient.crt',
+                             private_key_file=RUNTIME + '/recovery-recipient.key')])
         config['browser'].update(origin=self.origin, certificate_file=RUNTIME + '/tls.crt',
                                  private_key_file=RUNTIME + '/tls.key')
         config['registration']['listener'].update(origin=self.device_origin,

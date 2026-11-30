@@ -20,7 +20,7 @@ import { createOperationsAdapter } from '@rss/mdm-http/operations'
 import { createDeviceControlAdapter } from '@rss/mdm-http/device-control'
 import { createDeviceDeclarationsAdapter } from '@rss/mdm-http/device-declarations'
 import { createTaskTrustAdapter } from '@rss/mdm-http/task-trust'
-import { createDeviceAccessAdapter, platformSsoLogin } from '@rss/mdm-http/device-access'
+import { createDeviceAccessAdapter } from '@rss/mdm-http/device-access'
 import { createPolicies, createPolicyEvents } from '@rss/mdm-policies'
 import { createPoliciesAdapter } from '@rss/mdm-http/policies'
 import { createPolicyEventsAdapter } from '@rss/mdm-http/policy-events'
@@ -202,12 +202,6 @@ function createRuntime(
     management,
     oidcEnabled,
     appleBridgeUrl,
-    platformSsoLogin(bindingId: string, signal: AbortSignal) {
-      if (management) return Promise.reject(new Error('Business tenant required'))
-      return owner.loginExternal(tenant, signal, (assertCurrent) =>
-        platformSsoLogin(mdm, tenant, bindingId, signal, assertCurrent),
-      )
-    },
     administration() {
       const state = owner.getSnapshot()
       if (

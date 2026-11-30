@@ -54,14 +54,6 @@ try:
     config_path = Path(initialized['configuration'])
     config = json.loads(config_path.read_text())
     storage(environment, binary, config)
-    # Configure the actual PSSO owner so this journey verifies binding denial, not an absent service.
-    key = private(environment.root / 'psso-key.pem', subprocess.run(
-        ['openssl', 'genpkey', '-algorithm', 'EC', '-pkeyopt', 'ec_paramgen_curve:P-256'],
-        capture_output=True, check=True, timeout=15).stdout.decode())
-    config['device_access']['platform_sso'] = dict(configuration=dict(
-        teamId='ABCDEFGHIJ', extensionId='com.example.da.extension', applicationId='com.example.da',
-        applicationVersion='1.0', clientId='22222222-2222-4222-8222-222222222222'),
-        active_key='browser', signing_keys={'browser': str(key)})
     private(config_path, config)
     log_path = private(environment.root / 'product.log', '')
     phase = 'host'

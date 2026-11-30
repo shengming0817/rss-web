@@ -129,22 +129,3 @@ it('binds business transport to one identity and never dispatches after an ident
     owner.dispose()
   }
 })
-it('cancels the native final Cookie read through the existing executor', async () => {
-  const abort = new AbortController()
-  const request = vi.fn(
-    (options: RequestOptions<unknown>) =>
-      new Promise((_resolve, reject) => {
-        options.signal?.addEventListener(
-          'abort',
-          () => reject(new DOMException('Cancelled', 'AbortError')),
-          { once: true },
-        )
-      }),
-  )
-  const port = createAuthPort({ request } as unknown as HttpTransport)
-  const pending = port.check(tenant, abort.signal)
-  const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
-  abort.abort()
-  await rejected
-  expect(request).toHaveBeenCalledOnce()
-})

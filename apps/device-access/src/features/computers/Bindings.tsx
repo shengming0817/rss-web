@@ -155,31 +155,42 @@ function BindingEditor({
   }
   const reviewId = id,
     latest = useRead((signal) => r.client.binding(device, reviewId, signal), reviewId, false)
+  function draft(v: Values, operationId: string) {
+    const body = {
+      ...(pending ?? { expectedRevision: known?.revision ?? 0, action: action(v) }),
+      operationId,
+    }
+    op.remember({
+      kind: 'binding',
+      object: id,
+      revision: body.expectedRevision + 1,
+      ...(body.action.kind === 'put'
+        ? {
+            instance: body.action.instance,
+            principal: body.action.principal,
+            policy: body.action.policy,
+          }
+        : {}),
+    })
+    setPending(body)
+    return body
+  }
   async function save(v: Values) {
-    const value = await op.run((operationId, signal) => {
-      const body = {
-        ...(pending ?? { expectedRevision: known?.revision ?? 0, action: action(v) }),
-        operationId,
-      }
-      op.remember({
-        kind: 'binding',
-        object: id,
-        revision: body.expectedRevision + 1,
-        ...(body.action.kind === 'put'
-          ? {
-              instance: body.action.instance,
-              principal: body.action.principal,
-              policy: body.action.policy,
-            }
-          : {}),
+    if (!pending) {
+      op.prepare((id) => {
+        draft(v, id)
       })
-      setPending(body)
+      return
+    }
+    const value = await op.run((operationId, signal) => {
+      const body = draft(v, operationId)
       return r.client.changeBinding(device, id, body, signal)
     })
     if (value) {
       setKnown(value)
       setPending(null)
       saved()
+      await r.security.cancel().catch(() => undefined)
     }
   }
   async function query() {
@@ -343,9 +354,19 @@ function BindingEditor({
           </Button>
         )}
       </Space>
-      {pending && op.state.state === 'idle' && !op.state.proof && !op.state.review && (
-        <Button onClick={() => setPending(null)}>返回编辑草稿</Button>
-      )}
+      {pending &&
+        op.state.state === 'idle' &&
+        (op.state.prepared || !op.state.proof) &&
+        !op.state.review && (
+          <Button
+            onClick={() => {
+              setPending(null)
+              op.discard()
+            }}
+          >
+            返回编辑草稿
+          </Button>
+        )}
       <ReadState {...latest} />
       <PurposeProof
         mutation={op}

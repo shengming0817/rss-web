@@ -85,6 +85,3 @@ export function DirectoryControls({
     />
   )
 }
-export function Json({ value }: { value: unknown }) {
-  return <pre className="da-json">{JSON.stringify(value, null, 2)}</pre>
-}

@@ -101,61 +101,72 @@ function EnterpriseEditor({
           ? `subject:${pending.configuration.provider}:${pending.configuration.person.principal}`
           : ''),
     latest = useRead((signal) => r.client.enterpriseDetail(reviewId, signal), reviewId, false)
+  function draft(v: Values, operationId: string) {
+    const configuration =
+      v.kind === 'relying_party'
+        ? {
+            kind: v.kind,
+            id: v.id,
+            enabled: v.enabled,
+            callback: v.callback,
+            capabilities: v.capabilities,
+          }
+        : {
+            kind: v.kind,
+            enabled: v.enabled,
+            provider: v.provider,
+            person: { instance: v.instance, principal: v.principal },
+            subject: v.subject,
+            username: v.username,
+          }
+    const body = {
+      ...(pending ?? {
+        expectedRevision: known
+          ? known.kind === 'windows_key'
+            ? known.value.version
+            : known.value.revision
+          : 0,
+        configuration,
+      }),
+      operationId,
+    }
+    if (body.configuration.kind === 'relying_party')
+      op.remember(
+        {
+          kind: 'application',
+          object: body.configuration.id,
+          revision: body.expectedRevision + 1,
+        },
+        `enterprise/rp:${body.configuration.id}`,
+      )
+    else if (body.configuration.kind === 'subject')
+      op.remember(
+        {
+          kind: 'enterprise',
+          object: `subject:${body.configuration.provider}:${body.configuration.person.principal}`,
+          revision: body.expectedRevision + 1,
+        },
+        `enterprise/subject:${body.configuration.provider}:${body.configuration.person.principal}`,
+      )
+    setPending(body)
+    return body
+  }
   async function save(v: Values) {
-    const result = await op.run((operationId, signal) => {
-      const configuration =
-        v.kind === 'relying_party'
-          ? {
-              kind: v.kind,
-              id: v.id,
-              enabled: v.enabled,
-              callback: v.callback,
-              capabilities: v.capabilities,
-            }
-          : {
-              kind: v.kind,
-              enabled: v.enabled,
-              provider: v.provider,
-              person: { instance: v.instance, principal: v.principal },
-              subject: v.subject,
-              username: v.username,
-            }
-      const body = {
-        ...(pending ?? {
-          expectedRevision: known
-            ? known.kind === 'windows_key'
-              ? known.value.version
-              : known.value.revision
-            : 0,
-          configuration,
-        }),
-        operationId,
-      }
-      if (body.configuration.kind === 'relying_party')
-        op.remember(
-          {
-            kind: 'application',
-            object: body.configuration.id,
-            revision: body.expectedRevision + 1,
-          },
-          `enterprise/rp:${body.configuration.id}`,
-        )
-      else if (body.configuration.kind === 'subject')
-        op.remember(
-          {
-            kind: 'enterprise',
-            object: `subject:${body.configuration.provider}:${body.configuration.person.principal}`,
-            revision: body.expectedRevision + 1,
-          },
-          `enterprise/subject:${body.configuration.provider}:${body.configuration.person.principal}`,
-        )
-      setPending(body)
+    if (!pending) {
+      op.prepare((id) => {
+        draft(v, id)
+      })
+      return
+    }
+    const value = await op.run((operationId, signal) => {
+      const body = draft(v, operationId)
       return r.client.changeEnterprise(body, signal)
     })
-    if (result) {
-      setKnown(result)
+    if (value) {
+      setKnown(value)
       setPending(null)
       saved()
+      await r.security.cancel().catch(() => undefined)
     }
   }
   async function query() {
@@ -267,9 +278,19 @@ function EnterpriseEditor({
               </Button>
             )}
           </Space>
-          {pending && op.state.state === 'idle' && !op.state.proof && !op.state.review && (
-            <Button onClick={() => setPending(null)}>返回编辑草稿</Button>
-          )}
+          {pending &&
+            op.state.state === 'idle' &&
+            (op.state.prepared || !op.state.proof) &&
+            !op.state.review && (
+              <Button
+                onClick={() => {
+                  setPending(null)
+                  op.discard()
+                }}
+              >
+                返回编辑草稿
+              </Button>
+            )}
           <ReadState {...latest} />
           <PurposeProof
             mutation={op}

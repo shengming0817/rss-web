@@ -91,6 +91,7 @@ export function PurposeProof({
           .catch(() => setMessage('用途取消未确认，请重新核对认证状态。'))
         proofOwner.current = null
       }
+      mutation.expireProof()
       setPassword('')
       setBusy(false)
       setMessage('')
@@ -110,7 +111,7 @@ export function PurposeProof({
       document.removeEventListener('visibilitychange', hide)
       window.removeEventListener('pagehide', clear)
     }
-  }, [r])
+  }, [r, mutation.state.id])
   async function prove() {
     if (busy || document.hidden) return
     const current = epoch.current,
@@ -121,8 +122,10 @@ export function PurposeProof({
       const challenge = await begin(c.signal)
       proofOwner.current = c
       await r.security.prove(challenge, c.signal)
-      if (current === epoch.current && !c.signal.aborted)
+      if (current === epoch.current && !c.signal.aborted) {
+        mutation.proved()
         setMessage('用途认证完成，请明确再次提交原请求。')
+      }
     } catch (e) {
       if (current === epoch.current) setMessage(errorMessage(e))
     } finally {

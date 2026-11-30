@@ -104,69 +104,83 @@ function ConfigurationEditor({
     )
   const reviewId = known?.id ?? pending?.publication.id ?? '',
     latest = useRead((signal) => r.client.configuration(reviewId, signal), reviewId, false)
-  async function save(v: Values) {
-    await op
-      .run((operationId, signal) => {
-        const body = pending
-          ? { ...pending, operationId }
-          : {
-              operationId,
-              expectedRevision: known?.revision ?? 0,
-              publication: {
-                id: v.id,
-                revision: (known?.revision ?? 0) + 1,
-                version: crypto.randomUUID(),
-                enabled: v.enabled,
-                target:
-                  v.target === 'device'
-                    ? { kind: 'device' as const, device: v.device }
-                    : { kind: 'tenant_default' as const },
-                managedFields: (['mac', 'windows'] as const).filter((field) =>
-                  v.managedFields.includes(field),
-                ),
-                configuration: {
-                  enabled: v.loginEnabled,
-                  selfEnrollment: v.selfEnrollment,
-                  role: v.role === 'preserve' ? null : v.role,
-                  windows:
-                    v.windows === 'rss_factor'
-                      ? { kind: 'rss_factor' as const, accounts: v.accounts }
-                      : { kind: v.windows },
-                  mac: v.mac
-                    ? {
-                        authentication: v.authentication,
-                        passwordProvider:
-                          v.authentication === 'password' ? v.passwordProvider : null,
-                        login: v.login,
-                        unlock: v.unlock,
-                        filevault: v.filevault,
-                        offlineGraceSeconds: v.offlineGraceSeconds ?? null,
-                        registrationGraceSeconds: v.registrationGraceSeconds ?? null,
-                        maintenanceAccounts: v.maintenanceAccounts,
-                      }
-                    : null,
-                },
-              },
-            }
-        op.remember(
-          {
-            kind: 'publication',
-            object: body.publication.id,
-            version: body.publication.version,
-            revision: body.expectedRevision + 1,
+  function draft(v: Values, operationId: string) {
+    const body = pending
+      ? { ...pending, operationId }
+      : {
+          operationId,
+          expectedRevision: known?.revision ?? 0,
+          publication: {
+            id: v.id,
+            revision: (known?.revision ?? 0) + 1,
+            version: crypto.randomUUID(),
+            enabled: v.enabled,
+            target:
+              v.target === 'device'
+                ? { kind: 'device' as const, device: v.device }
+                : { kind: 'tenant_default' as const },
+            managedFields: (['mac', 'windows'] as const).filter((field) =>
+              v.managedFields.includes(field),
+            ),
+            configuration: {
+              enabled: v.loginEnabled,
+              selfEnrollment: v.selfEnrollment,
+              role: v.role === 'preserve' ? null : v.role,
+              windows:
+                v.windows === 'rss_factor'
+                  ? { kind: 'rss_factor' as const, accounts: v.accounts }
+                  : { kind: v.windows },
+              mac: v.mac
+                ? {
+                    authentication: v.authentication,
+                    passwordProvider: v.authentication === 'password' ? v.passwordProvider : null,
+                    login: v.login,
+                    unlock: v.unlock,
+                    filevault: v.filevault,
+                    offlineGraceSeconds: v.offlineGraceSeconds ?? null,
+                    registrationGraceSeconds: v.registrationGraceSeconds ?? null,
+                    maintenanceAccounts: v.maintenanceAccounts,
+                  }
+                : null,
+            },
           },
-          `configuration/${body.publication.id}`,
-        )
-        setPending(body)
-        return r.client.publish(body, signal)
-      })
-      .then((value) => {
-        if (value) {
-          setKnown(value)
-          setPending(null)
-          saved()
         }
+    op.remember(
+      {
+        kind: 'publication',
+        object: body.publication.id,
+        version: body.publication.version,
+        revision: body.expectedRevision + 1,
+      },
+      `configuration/${body.publication.id}`,
+    )
+    setPending(body)
+    return body
+  }
+  async function save(v: Values) {
+    const fields = (['mac', 'windows'] as const).filter((field) => v.managedFields.includes(field))
+    const managed = !!fields.length || !!known?.managedFields.length
+    const needsPurpose =
+      managed &&
+      (JSON.stringify(known?.managedFields) !== JSON.stringify(fields) ||
+        known?.enabled !== v.enabled)
+    if (!pending && needsPurpose) {
+      op.prepare((id) => {
+        draft(v, id)
       })
+      return
+    }
+    const value = await op.run(async (id, signal) => {
+      const body = draft(v, id)
+      if (!op.state.prepared) await r.security.cancel()
+      return r.client.publish(body, signal)
+    })
+    if (value) {
+      setKnown(value)
+      setPending(null)
+      saved()
+      await r.security.cancel().catch(() => undefined)
+    }
   }
   async function query() {
     const expected = op.state.receipt
@@ -325,9 +339,19 @@ function ConfigurationEditor({
         >
           明确发布
         </Button>
-        {pending && op.state.state === 'idle' && !op.state.proof && !op.state.review && (
-          <Button onClick={() => setPending(null)}>结束本次草稿</Button>
-        )}
+        {pending &&
+          op.state.state === 'idle' &&
+          (op.state.prepared || !op.state.proof) &&
+          !op.state.review && (
+            <Button
+              onClick={() => {
+                setPending(null)
+                op.discard()
+              }}
+            >
+              结束本次草稿
+            </Button>
+          )}
         <Button
           disabled={op.locked || !reviewId}
           onClick={() =>

@@ -90,10 +90,15 @@ function Disclosure({
   async function reveal() {
     if (document.hidden) return
     setSecret('')
+    if (!op.state.prepared) {
+      op.prepare(() => {})
+      return
+    }
     const version = epoch.current
     const value = await op.run((id, signal) =>
       r.client.reveal(device, material.id, material.version, id, signal),
     )
+    if (value) await r.security.cancel().catch(() => undefined)
     if (
       value &&
       version === epoch.current &&

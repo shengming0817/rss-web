@@ -142,8 +142,7 @@ export function createDemoServer() {
           sessionId: session.id,
           navigation: { manageAccounts: false, manageProviders: false },
         })
-      if (path === identity + '/webauthn/credentials' && method === 'GET')
-        return ok({ credentials: [] })
+      if (path === identity + '/webauthn/credentials' && method === 'GET') return ok([])
       if (scenario === 'forbidden') return fail(403, 'permission_denied')
       if (scenario === 'unavailable') return fail(503, 'service_unavailable')
       if (method !== 'GET') {

@@ -27,6 +27,7 @@ export interface WriteState {
   state: 'idle' | 'busy' | 'unknown' | 'accepted'
   message: string
   proof: boolean
+  prepared?: boolean
   review: boolean
   receipt?: ReceiptCoordinates | undefined
   object?: string | undefined

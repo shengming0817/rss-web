@@ -297,29 +297,3 @@ export function createDeviceAccessAdapter(
       ),
   }
 }
-
-/** Native extension replaces the empty proof. Browser code never receives a device token. */
-export async function platformSsoLogin(
-  transport: HttpTransport,
-  tenant: string,
-  bindingId: string,
-  signal: AbortSignal,
-  assertCurrent: () => void,
-) {
-  const challenge = await api.postApiV1ApplePlatformSsoByTenantBrowserBegin(transport, {
-    pathParams: { tenant },
-    body: { bindingId: uuid(bindingId) },
-    signal,
-  })
-  assertCurrent()
-  if (signal.aborted || challenge.expiresAt * 1000 <= Date.now())
-    throw new DOMException('Authentication expired', 'AbortError')
-  const result = await api.postApiV1ApplePlatformSsoByTenantBrowserComplete(transport, {
-    pathParams: { tenant },
-    body: { challengeId: challenge.id, nonce: challenge.nonce, proof: '' },
-    signal,
-  })
-  assertCurrent()
-  if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
-  return { sessionId: result.session.id, principalId: result.identity.principalId }
-}

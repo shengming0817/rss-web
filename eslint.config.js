@@ -374,6 +374,11 @@ export default tseslint.config(
       ),
     },
   },
+  // Explicit mock-control endpoint; production never imports this composition.
+  {
+    files: ['apps/device-access/demo/DemoControls.tsx'],
+    rules: { 'no-restricted-globals': 'off' },
+  },
   {
     files: ['apps/device-access/demo/**/*.{ts,tsx}'],
     rules: {

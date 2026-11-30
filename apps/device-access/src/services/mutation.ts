@@ -45,9 +45,10 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
   }
   const entry = state
   useEffect(() => {
-    if (entry.state === 'idle' && (entry.proof || entry.review)) {
+    if (entry.state === 'idle' && (entry.proof || entry.review || entry.prepared)) {
       // Remount starts a fresh draft only after a definite rejection. Unknown writes stay locked.
       entry.proof = false
+      entry.prepared = false
       entry.review = false
       entry.receipt = undefined
       entry.id = ''
@@ -74,11 +75,12 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
       active.current !== scope ||
       querying.current ||
       entry.state !== 'idle' ||
-      entry.review
+      entry.review ||
+      (entry.prepared && entry.proof)
     )
       return
     const version = lifetime.current
-    const nextId = entry.proof && entry.id ? entry.id : crypto.randomUUID()
+    const nextId = (entry.proof || entry.prepared) && entry.id ? entry.id : crypto.randomUUID()
     if (nextId !== entry.id) {
       entry.receipt = undefined
       entry.object = undefined
@@ -96,6 +98,7 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
         entry.state = 'unknown'
         return
       }
+      entry.prepared = false
       entry.state = (typeof retain === 'function' ? retain(value) : retain) ? 'accepted' : 'idle'
       entry.message = '请求已确认；设备效果仍由实际观察决定。'
       return value
@@ -104,6 +107,7 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
       if (live(scope, version)) {
         entry.message = errorMessage(error)
         entry.proof = needsProof(error)
+        if (entry.state === 'idle' && !entry.proof) entry.prepared = false
         entry.review = !!options.cas && isRssApiError(error) && error.status === 409
       }
       return undefined
@@ -138,6 +142,10 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
         return
       }
       entry.state = settled(value) ? 'idle' : 'accepted'
+      if (entry.state === 'idle') {
+        entry.prepared = false
+        entry.proof = false
+      }
       entry.message = settled(value)
         ? '原操作已核对，可以明确开始后续操作。'
         : '原操作已查到；请核对各阶段结果。'
@@ -154,6 +162,58 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
   }
   return {
     state: entry,
+    prepare: (work: (id: string) => void) => {
+      if (
+        !identity ||
+        identityKey(r.session) !== identity ||
+        entry.state !== 'idle' ||
+        entry.prepared ||
+        entry.review ||
+        querying.current
+      )
+        return
+      entry.id = crypto.randomUUID()
+      entry.receipt = undefined
+      entry.object = undefined
+      entry.state = 'busy'
+      entry.prepared = true
+      entry.proof = true
+      try {
+        work(entry.id)
+        entry.message = '草稿已冻结。请验证此操作用途，再明确提交。'
+      } catch (error) {
+        entry.prepared = false
+        entry.proof = false
+        entry.message = errorMessage(error)
+      } finally {
+        entry.state = 'idle'
+        update()
+      }
+    },
+    discard: () => {
+      if (entry.state === 'idle' && !querying.current) {
+        entry.id = ''
+        entry.prepared = false
+        entry.proof = false
+        entry.review = false
+        entry.receipt = undefined
+        entry.object = undefined
+        entry.message = '草稿已结束。'
+        update()
+      }
+    },
+    proved: () => {
+      if (entry.prepared && entry.state === 'idle' && identityKey(r.session) === identity) {
+        entry.proof = false
+        update()
+      }
+    },
+    expireProof: () => {
+      if (entry.prepared && entry.state === 'idle') {
+        entry.proof = true
+        update()
+      }
+    },
     remember: (coordinates: ReceiptCoordinates, objectKey?: string) => {
       if (entry.state !== 'busy' || !identity || identityKey(r.session) !== identity)
         throw new Error('No active original request')
@@ -167,11 +227,16 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
     acceptRevision: () => {
       if (entry.state === 'idle') {
         entry.review = false
+        entry.prepared = false
+        entry.proof = false
+        entry.id = ''
+        entry.receipt = undefined
+        entry.object = undefined
         entry.message = '已核对当前版本；草稿保留，请明确提交。'
         update()
       }
     },
     cancel: () => controller.current?.abort(),
-    locked: querying.current || entry.state !== 'idle',
+    locked: querying.current || entry.state !== 'idle' || !!(entry.prepared && entry.proof),
   }
 }

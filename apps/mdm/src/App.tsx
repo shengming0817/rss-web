@@ -1,4 +1,3 @@
-import { PlatformSsoLogin } from './PlatformSsoLogin'
 import { OperationDiagnostics } from './OperationDiagnostics'
 import { TenantSetup } from './TenantSetup'
 import { Settings } from './Settings'
@@ -207,14 +206,6 @@ function Login({ runtime, locale }: Ui) {
               ))}
             </Space>
           </>
-        )}
-        {!runtime.management && (
-          <PlatformSsoLogin
-            runtime={runtime}
-            locale={locale}
-            busy={operation.busy}
-            run={operation.run}
-          />
         )}
         <a className="tenant-switch" href={runtime.management ? '/' : '/platform'}>
           {runtime.management ? t.business : t.management} →

@@ -36,30 +36,13 @@ body:has(> [data-rss-page-loading]) > :not([data-rss-page-loading]) {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.da-facts {
-  display: grid;
-  grid-template-columns: minmax(100px, 1fr) 2fr;
-  gap: 8px;
-}
-.da-facts dd {
-  margin: 0;
-}
-.da-json {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 420px;
-  overflow: auto;
-}
 .da-surface table,
-.ant-drawer table,
 .ant-modal table {
   width: 100%;
   border-collapse: collapse;
 }
 .da-surface td,
 .da-surface th,
-.ant-drawer td,
-.ant-drawer th,
 .ant-modal td,
 .ant-modal th {
   text-align: left;
@@ -90,35 +73,12 @@ body:has(> [data-rss-page-loading]) > :not([data-rss-page-loading]) {
   gap: 16px;
   align-items: center;
 }
-.da-secret {
-  font: 18px monospace;
-  padding: 16px;
-  border: 1px solid var(--ant-color-warning);
-  overflow-wrap: anywhere;
-}
-.da-editor {
-  display: grid;
-  gap: 14px;
-}
-.da-editor label {
-  display: grid;
-  gap: 6px;
-}
 .da-toolbar {
   display: flex;
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
   margin-bottom: 20px;
-}
-.da-panel {
-  padding: 20px;
-  background: var(--ant-color-bg-container);
-  border: 1px solid var(--ant-color-border-secondary);
-  border-radius: 8px;
-}
-.da-panel .ant-tabs-content {
-  overflow-x: auto;
 }
 @media (max-width: 760px) {
   .da-surface .ant-layout-header {
@@ -132,14 +92,8 @@ body:has(> [data-rss-page-loading]) > :not([data-rss-page-loading]) {
   .directory-query fieldset {
     grid-template-columns: 1fr;
   }
-  .da-facts {
-    grid-template-columns: 1fr;
-  }
   .da-login {
     margin: 24px 12px;
-  }
-  .da-panel {
-    padding: 12px;
   }
 }
 

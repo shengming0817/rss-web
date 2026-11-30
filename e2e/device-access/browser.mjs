@@ -74,6 +74,28 @@ async function response(page, method, path, action, expected) {
   return result
 }
 
+async function emptyDirectory(page, name) {
+  try {
+    await page
+      .getByRole('region', { name, exact: true })
+      .getByRole('status')
+      .filter({ hasText: '当前页 0 条' })
+      .waitFor()
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        phase,
+        alerts: await page.getByRole('alert').allTextContents(),
+        statuses: await page.getByRole('status').allTextContents(),
+        regions: await page
+          .getByRole('region')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label'))),
+      }),
+    )
+    throw error
+  }
+}
+
 async function localLogin(page, credentials = account) {
   await page.goto(loginUrl)
   await page.getByLabel('账号', { exact: true }).fill(credentials.login)
@@ -140,12 +162,12 @@ async function accountSecurity(page) {
   )
   await button(page, '明确注册').click()
   const record = page
-    .getByRole('dialog')
+    .locator('.da-surface')
     .getByRole('status')
-    .filter({ hasText: /原操作.*unknown/ })
+    .filter({ hasText: '凭据变更结果未知' })
   await record.waitFor()
   require((await completion.promise) === 200, 'unknown registration did not reach the fixed DA')
-  const operation = await record.locator('code').textContent()
+  require(await button(page, '明确注册').isDisabled(), 'unknown registration was retryable')
   await response(
     page,
     'GET',
@@ -153,13 +175,11 @@ async function accountSecurity(page) {
     () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
     200,
   )
-  require((await record.locator('code').textContent()) ===
-    operation, 'revalidation changed original receipt')
-  require(await button(page, '明确注册').isDisabled(), 'unknown registration was retryable')
+  await record.waitFor()
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
   )
-  await record.waitFor({ state: 'hidden' })
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await response(
     page,
     'GET',
@@ -170,16 +190,17 @@ async function accountSecurity(page) {
       ),
     200,
   )
-  const restored = page
-    .locator('.da-surface')
-    .getByRole('status')
-    .filter({ hasText: /原操作.*unknown/ })
-  await restored.waitFor()
-  require((await restored.locator('code').textContent()) ===
-    operation, 'page-cache restore changed original receipt')
+  await record.waitFor()
+  require(await button(
+    page,
+    '注册 WebAuthn 凭据',
+  ).isDisabled(), 'page-cache restore unlocked unknown registration')
   await button(page, '刷新凭据目录').click()
   checks.push('unknown-webauthn-write-survives-session-and-page-cache-revalidation')
 
+  await managementJourney(page)
+  await openAccountSecurity(page)
+  phase = 'account-security-remove'
   const row = page.getByRole('row').filter({ hasText: label })
   await row.getByRole('button', { name: '移除', exact: true }).click()
   const [removed] = await Promise.all([
@@ -335,108 +356,146 @@ async function verifyDirectory401() {
   }
 }
 
-async function managementJourney() {
-  const { context, page } = await newPage(),
-    item = fixture.managementCase
-  try {
-    phase = 'da-management-authenticator'
-    await localLogin(page)
-    await openAccountSecurity(page)
-    await virtualAuthenticator(page)
-    await button(page, '注册 WebAuthn 凭据').click()
-    await page.getByLabel('凭据名称', { exact: true }).fill('DA management purpose')
-    await response(
-      page,
-      'POST',
-      identity + '/webauthn/register/finish',
-      () => button(page, '明确注册').click(),
-      200,
-    )
-    await page.getByRole('dialog').waitFor({ state: 'hidden' })
-    phase = 'da-exact-device-observation'
-    const devicePath = '/api/v1' + tenantPath + '/da/admin/devices/' + item.device
-    await response(
-      page,
-      'GET',
-      devicePath + '/status',
-      () => page.goto(origin + tenantPath + '/computers/' + item.device + '/status'),
-      200,
-    )
-    await page
-      .getByRole('region', { name: '组件与健康', exact: true })
-      .getByText('尚无当前观察', { exact: true })
-      .waitFor()
-    const bindings = '/api/v1' + tenantPath + '/devices/' + item.device + '/device-access'
-    await response(
-      page,
-      'GET',
-      bindings,
-      () => page.getByRole('tab', { name: '账号与绑定', exact: true }).click(),
-      200,
-    )
-    await page
-      .getByRole('region', { name: '设备绑定目录', exact: true })
-      .getByRole('status')
-      .filter({ hasText: '当前页 0 条' })
-      .waitFor()
-    await response(
-      page,
-      'GET',
-      bindings + '/materials',
-      () => page.getByRole('tab', { name: '恢复与轮换', exact: true }).click(),
-      200,
-    )
-    await page
-      .getByRole('region', { name: '恢复材料目录', exact: true })
-      .getByRole('status')
-      .filter({ hasText: '当前页 0 条' })
-      .waitFor()
-    checks.push('exact-da-device-empty-observation-binding-and-materials-real-http')
-    phase = 'da-configuration-purpose-and-unknown'
-    await page.goto(origin + tenantPath + '/configurations')
-    const row = page.getByRole('row').filter({ hasText: item.policy })
-    await row.getByRole('button', { name: '读取详情', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: '登录配置', exact: true })
-    await dialog.getByLabel('windows', { exact: true }).check()
-    const write = '/api/v1' + tenantPath + '/device-access/configurations'
-    const first = await response(
-      page,
-      'POST',
-      write,
-      () => dialog.getByRole('button', { name: '明确发布', exact: true }).click(),
-      403,
-    )
-    require((await first.json()).code ===
-      'reauthentication_required', 'managed authority did not require purpose authentication')
-    await dialog.getByRole('button', { name: '验证此操作用途', exact: true }).click()
-    await dialog.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
-    let committed, operationId
-    await page.route(
-      (url) => url.pathname === write,
-      async (route) => {
-        operationId = JSON.parse(route.request().postData()).operationId
-        const result = await route.fetch({ maxRetries: 0 })
-        committed = result.status()
-        await result.dispose()
-        await route.abort('failed')
-      },
-      { times: 1 },
-    )
-    await dialog.getByRole('button', { name: '明确发布', exact: true }).click()
-    await dialog.getByRole('button', { name: '查询原操作', exact: true }).waitFor()
-    require(committed === 200, 'configuration change was not committed before response loss')
-    await response(
-      page,
-      'GET',
-      '/api/v1' + tenantPath + '/da/admin/configuration-operations/' + operationId,
-      () => dialog.getByRole('button', { name: '查询原操作', exact: true }).click(),
-      200,
-    )
-    await dialog.getByRole('button', { name: '原操作已确认，返回目录', exact: true }).waitFor()
-    checks.push('configuration-purpose-cas-and-original-receipt-after-response-loss')
-  } finally {
-    await context.close()
+async function managementJourney(page) {
+  const item = fixture.managementCase
+  phase = 'da-exact-device-observation'
+  const devicePath = '/api/v1' + tenantPath + '/da/admin/devices/' + item.device
+  await response(
+    page,
+    'GET',
+    devicePath + '/status',
+    () => page.goto(origin + tenantPath + '/computers/' + item.device + '/status'),
+    200,
+  )
+  phase = 'da-device-status-render'
+  await page
+    .getByRole('region', { name: '组件与健康', exact: true })
+    .getByText('尚无当前观察', { exact: true })
+    .waitFor()
+  const bindings = '/api/v1' + tenantPath + '/devices/' + item.device + '/device-access'
+  await response(
+    page,
+    'GET',
+    bindings,
+    () => page.getByRole('tab', { name: '账号与绑定', exact: true }).click(),
+    200,
+  )
+  phase = 'da-bindings-render'
+  await emptyDirectory(page, '设备绑定目录')
+  await response(
+    page,
+    'GET',
+    bindings + '/materials',
+    () => page.getByRole('tab', { name: '恢复与轮换', exact: true }).click(),
+    200,
+  )
+  phase = 'da-materials-render'
+  await emptyDirectory(page, '恢复材料目录')
+  checks.push('exact-da-device-empty-observation-binding-and-materials-real-http')
+  phase = 'da-configuration-purpose-and-unknown'
+  await page.goto(origin + tenantPath + '/configurations')
+  const row = page.getByRole('row').filter({ hasText: item.policy })
+  await row.getByRole('button', { name: '读取详情', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '登录配置', exact: true })
+  await dialog.getByLabel('windows', { exact: true }).check()
+  const write = '/api/v1' + tenantPath + '/device-access/configurations'
+  let configurationWrites = 0
+  const countWrite = (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === write)
+      configurationWrites++
   }
+  page.on('request', countWrite)
+  await dialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  await dialog.getByRole('button', { name: '验证此操作用途', exact: true }).waitFor()
+  require(configurationWrites === 0, 'protected draft was submitted before purpose authentication')
+  require(await dialog
+    .getByRole('button', { name: '明确发布', exact: true })
+    .isDisabled(), 'protected draft was not fenced before proof')
+  await dialog.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+  await dialog.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+  let committed, operationId
+  await page.route(
+    (url) => url.pathname === write,
+    async (route) => {
+      operationId = JSON.parse(route.request().postData()).operationId
+      const result = await route.fetch({ maxRetries: 0 })
+      committed = result.status()
+      await result.dispose()
+      await route.abort('failed')
+    },
+    { times: 1 },
+  )
+  await dialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  await dialog.getByRole('button', { name: '查询原操作', exact: true }).waitFor()
+  require(committed === 200, 'configuration change was not committed before response loss')
+  await response(
+    page,
+    'GET',
+    '/api/v1' + tenantPath + '/da/admin/configuration-operations/' + operationId,
+    () => dialog.getByRole('button', { name: '查询原操作', exact: true }).click(),
+    200,
+  )
+  await dialog.getByRole('button', { name: '原操作已确认，返回目录', exact: true }).waitFor()
+  require(configurationWrites === 1, 'protected configuration was replayed')
+  page.off('request', countWrite)
+  checks.push('configuration-purpose-cas-and-original-receipt-after-response-loss')
+  await dialog.getByRole('button', { name: '原操作已确认，返回目录', exact: true }).click()
+  // A second protected success must retire its one-use Cookie before an ordinary write.
+  await page
+    .getByRole('row')
+    .filter({ hasText: item.policy })
+    .getByRole('button', { name: '读取详情', exact: true })
+    .click()
+  const nextDialog = page.getByRole('dialog', { name: '登录配置', exact: true })
+  await nextDialog.getByLabel('windows', { exact: true }).uncheck()
+  await nextDialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  await nextDialog.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+  await nextDialog.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+  const cancellation = Promise.withResolvers(),
+    releaseCancel = Promise.withResolvers()
+  await page.route(
+    '**/webauthn/operation/cancel',
+    async (route) => {
+      cancellation.resolve()
+      await releaseCancel.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await response(
+    page,
+    'POST',
+    write,
+    () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+    200,
+  )
+  await cancellation.promise
+  let ordinarySent = false
+  const observe = (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === write)
+      ordinarySent = true
+  }
+  page.on('request', observe)
+  const ordinary = response(
+    page,
+    'POST',
+    write,
+    () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+    200,
+  )
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)),
+      ),
+  )
+  require(!ordinarySent, 'ordinary write raced purpose Cookie cancellation')
+  releaseCancel.resolve()
+  await ordinary
+  page.off('request', observe)
+  await page.keyboard.press('Escape')
+  await nextDialog.waitFor({ state: 'hidden' })
+  checks.push('confirmed-purpose-cookie-retirement-before-next-ordinary-publication')
 }
 
 async function localJourney() {
@@ -493,9 +552,32 @@ async function localJourney() {
     const row = page.getByRole('row').filter({ hasText: rp })
     await row.waitFor()
     await page.setViewportSize({ width: 390, height: 844 })
-    require(await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ), 'long RP callback overflowed the mobile page')
+    try {
+      // Ant Design's responsive menu settles through ResizeObserver after the viewport changes.
+      await page.waitForFunction(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+        undefined,
+        { timeout: 5000 },
+      )
+    } catch {
+      console.error(
+        JSON.stringify({
+          phase,
+          overflow: await page.evaluate(() =>
+            Array.from(document.querySelectorAll('body *'))
+              .map((e) => ({
+                tag: e.tagName,
+                classes: typeof e.className === 'string' ? e.className : '',
+                x: e.getBoundingClientRect().x,
+                width: e.getBoundingClientRect().width,
+              }))
+              .filter((e) => e.x + e.width > innerWidth + 1)
+              .slice(0, 12),
+          ),
+        }),
+      )
+      throw new JourneyError('long RP callback overflowed the mobile page')
+    }
     phase = 'enterprise-detail'
     await response(
       page,
@@ -523,7 +605,6 @@ async function localJourney() {
     await page.getByRole('heading', { name: '登录配置', exact: true }).waitFor()
     checks.push('standalone-configuration-directory-real-cookie')
     await accountSecurity(page)
-    await managementJourney()
     await verifyAuthorization(page, current.csrfToken)
     await verifyDirectory401()
 

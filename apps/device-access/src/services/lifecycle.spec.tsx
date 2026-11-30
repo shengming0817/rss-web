@@ -274,7 +274,11 @@ it('cancels a successful purpose grant on page hiding and cancels a late challen
   let late = deferred<Parameters<DaRuntime['security']['prove']>[0]>()
   const begin = vi.fn(() => late.promise)
   function Probe() {
-    const mutation = { state: { proof: true } } as ReturnType<typeof useMutation>
+    const mutation = {
+      state: { proof: true },
+      proved: vi.fn(),
+      expireProof: vi.fn(),
+    } as unknown as ReturnType<typeof useMutation>
     return h(PurposeProof, { mutation, begin })
   }
   const click = async () => {
@@ -558,4 +562,40 @@ it('settles offboarding by the exact target phases and requires explicit reconci
     'reconcile',
     'execute',
   ])
+})
+
+it('stages purpose-bound writes without sending them, expires proof on hiding and reuses exact original coordinates', async () => {
+  let op!: ReturnType<typeof useMutation>
+  function Probe() {
+    op = useMutation('protected')
+    return null
+  }
+  await render(h(Probe))
+  await act(async () =>
+    op.prepare(() => {
+      op.remember({ kind: 'binding', object: id, revision: 1 })
+    }),
+  )
+  const original = op.state.id,
+    work = vi.fn(async (id: string) => id)
+  expect(op.locked).toBe(true)
+  await act(async () => {
+    await op.run(work)
+  })
+  expect(work).not.toHaveBeenCalled()
+  await act(async () => op.proved())
+  expect(op.locked).toBe(false)
+  await act(async () => op.expireProof())
+  expect(op.locked).toBe(true)
+  await act(async () => op.proved())
+  await act(async () => {
+    await op.run(work)
+  })
+  expect(work).toHaveBeenCalledWith(original, expect.any(AbortSignal))
+  expect(op.state.prepared).toBe(false)
+  expect(op.state.state).toBe('idle')
+  await act(async () => op.prepare(() => {}))
+  await act(async () => op.discard())
+  expect(op.state.id).toBe('')
+  expect(op.locked).toBe(false)
 })

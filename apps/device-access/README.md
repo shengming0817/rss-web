@@ -33,7 +33,7 @@ pnpm build:device-access
 
 恢复披露使用设备、材料版本及用途绑定验证，最多显示 30 秒；隐藏、关闭、权限或身份改变即清除。凭据授权及 Verify/Rotate 保留绑定代际和策略版本。设备自报与独立验证分别展示，服务端受理不能证明设备效果。
 
-当前后端没有独立设备总目录、Scope/组编排、资产归属、设备 Passkey 目录或通用审计查询。设备定位不转换 MDM/Agent ID。PSSO 的首个原生 Web SSO 消费者仍为 MDM 租户登录页：填写已知绑定 UUID，系统扩展接管证明，唯一会话 owner 核对普通 Identity Cookie；真实系统效果由 P9 验收。
+当前后端没有独立设备总目录、Scope/组编排、资产归属、设备 Passkey 目录或通用审计查询。设备定位不转换 MDM/Agent ID。PSSO 管理配置与注册状态消费当前接口。MDM 未登录原生 Web SSO 的后端准入前置缺口由 [#3431](https://dev.azure.com/shengming0923/rss/_workitems/edit/3431) 跟踪；当前不提供该登录入口，真实系统效果由 P9 验收。
 
 ## 验证
 

@@ -146,25 +146,6 @@ try {
   phase = 'login-rejection'
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByText('账户或密码不正确。', { exact: true }).waitFor()
-  phase = 'native-sso-no-extension'
-  await page.getByText('使用本机 Platform SSO', { exact: true }).click()
-  const nativeBinding = '11111111-1111-4111-8111-111111111111'
-  await page.getByLabel('已知用户绑定 UUID', { exact: true }).fill(nativeBinding)
-  const nativeBegin = page.waitForResponse((r) =>
-    new URL(r.url()).pathname.endsWith('/platform-sso/' + fixture.tenant + '/browser/begin'),
-  )
-  await page.getByRole('button', { name: '使用本机 SSO 登录', exact: true }).click()
-  const nativeResult = await nativeBegin
-  assert(
-    nativeResult.status() === 401,
-    'unregistered binding must be denied by the configured PSSO owner',
-  )
-  assert(
-    (await nativeResult.json()).code === 'invalid_identity',
-    'unexpected native binding denial',
-  )
-  await page.getByRole('button', { name: '登录', exact: true }).waitFor({ state: 'visible' })
-  assert(!new URL(page.url()).pathname.endsWith('/setup'))
   phase = 'login-success'
   await page.getByLabel('密码', { exact: true }).fill(readFileSync(fixture.passwordFile, 'utf8'))
   await page.getByRole('button', { name: '登录', exact: true }).click()
@@ -418,7 +399,6 @@ try {
       coverage: [
         'real-https-cookie-csrf',
         'login-rejection',
-        'native-platform-sso-unregistered-rejection',
         'refresh-unknown-no-replay',
         'reauthentication',
         'reauthentication-real-csrf-rejection-in-dialog',

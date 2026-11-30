@@ -25,7 +25,6 @@ export function createSession(
   let page = 0
   let selection = 0
   let disposed = false
-  let unadmittedTenant: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending: Promise<void> | undefined
   let rotation: Promise<void> | undefined
@@ -95,7 +94,6 @@ export function createSession(
   }
   function accept(tenant: string, value: SessionEnvelope, expected: number) {
     assertLive(expected)
-    if (unadmittedTenant === tenant) unadmittedTenant = null
     generation++
     csrf = value.csrfToken
     publish({
@@ -150,8 +148,6 @@ export function createSession(
   }
   async function restore(tenant: string, selected: number) {
     if (disposed || selected !== selection) throw new Error('Operation abandoned')
-    // A passive BFCache/session read cannot approve an abandoned native attempt.
-    if (unadmittedTenant === tenant) return
     const known = state.status === 'authenticated' && state.tenant === tenant
     clear()
     publish({
@@ -362,48 +358,6 @@ export function createSession(
                   : 'anonymous',
               )
           }
-          throw error
-        }
-      })
-    },
-    /** A host's native authentication creates the same Cookie; this owner serializes admission. */
-    loginExternal(
-      tenant: string,
-      signal: AbortSignal,
-      authenticate: (
-        assertCurrent: () => void,
-      ) => Promise<{ sessionId: string; principalId: string }>,
-    ) {
-      const boundPage = page,
-        selected = selection
-      return serial(async () => {
-        if (disposed || page !== boundPage || selection !== selected)
-          throw new Error('Operation abandoned')
-        if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
-        unadmittedTenant = tenant
-        clear()
-        publish({ tenant, status: 'checking', logoutOutcome: 'idle' })
-        const expected = generation
-        const assertCurrent = () => {
-          assertLive(expected)
-          if (page !== boundPage || selection !== selected) throw new Error('Operation abandoned')
-          if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
-        }
-        try {
-          const native = await authenticate(assertCurrent)
-          assertCurrent()
-          const envelope = await port.check(tenant, signal)
-          assertCurrent()
-          if (
-            envelope.session.id !== native.sessionId ||
-            envelope.identity.principalId !== native.principalId
-          )
-            throw new Error('Native authentication Cookie changed')
-          accept(tenant, envelope, expected)
-          if (state.status === 'authenticated') await loadContext()
-        } catch (error) {
-          // Keep explicit login available; passive restore remains fenced until admission.
-          if (generation === expected) clear('anonymous')
           throw error
         }
       })
