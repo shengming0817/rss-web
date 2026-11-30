@@ -554,3 +554,27 @@ it.each([false, true])(
     expect(host.textContent).not.toContain('five-second-secret')
   },
 )
+it('recovers an exact original UUID in a fresh panel through server authorization and keeps a local display limit', async () => {
+  vi.useFakeTimers()
+  const f = fixture(),
+    reveal = vi
+      .fn<RecoveryCredentials['revealLogin']>()
+      .mockResolvedValue({ material: material(true), secret: 'restored-with-original-cookie' })
+  await render(disclosure(f.runtime, inject<RecoveryCredentials>({ revealLogin: reveal }), true))
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="已有披露 UUID"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      operationId,
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('使用该 UUID 显式恢复披露')
+  expect(reveal).toHaveBeenCalledOnce()
+  expect(reveal.mock.calls[0]![0]).toEqual({ operationId, target })
+  expect(host.textContent).toContain('restored-with-original-cookie')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001)
+  })
+  expect(host.textContent).not.toContain('restored-with-original-cookie')
+})

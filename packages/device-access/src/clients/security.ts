@@ -34,32 +34,39 @@ export interface OperationCookieLease {
   release(): void
 }
 /** Claim before any asynchronous resume work; no cookie is read or changed here. */
-export async function claimOperationCookie(signal: AbortSignal): Promise<OperationCookieLease> {
+export async function claimOperationCookie(
+  signal: AbortSignal,
+  wait = false,
+): Promise<OperationCookieLease> {
   if (!navigator.locks) throw new WriteNotDispatched('unsupported')
   return new Promise((resolve, reject) => {
     void navigator.locks
-      .request('rss.identity.operation-cookie', { ifAvailable: true }, async (lock) => {
-        if (!lock) {
-          reject(new WriteNotDispatched('busy'))
-          return
-        }
-        await new Promise<void>((release) => {
-          if (signal.aborted) {
-            release()
-            reject(new WriteNotDispatched('cancelled'))
+      .request(
+        'rss.identity.operation-cookie',
+        wait ? { signal } : { ifAvailable: true },
+        async (lock) => {
+          if (!lock) {
+            reject(new WriteNotDispatched('busy'))
             return
           }
-          let released = false
-          resolve({
-            release() {
-              if (!released) {
-                released = true
-                release()
-              }
-            },
+          await new Promise<void>((release) => {
+            if (signal.aborted) {
+              release()
+              reject(new WriteNotDispatched('cancelled'))
+              return
+            }
+            let released = false
+            resolve({
+              release() {
+                if (!released) {
+                  released = true
+                  release()
+                }
+              },
+            })
           })
-        })
-      })
+        },
+      )
       .catch(reject)
   })
 }

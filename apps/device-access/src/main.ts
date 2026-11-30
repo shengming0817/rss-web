@@ -10,7 +10,25 @@ async function start() {
   const flows = createFlows(window.sessionStorage)
   const pending = pathname === '/auth/resume' ? flows.read() : null
   let lease: OperationCookieLease | undefined
-  if (pending?.kind === 'step-up') lease = await claimOperationCookie(new AbortController().signal)
+  if (pending?.kind === 'step-up') {
+    login = `/tenants/${pending.tenant}/login`
+    const root = document.getElementById('app')
+    if (root) {
+      root.textContent = '正在等待其他标签页结束用途操作…'
+      root.setAttribute('role', 'status')
+    }
+    const control = new AbortController(),
+      abort = () => control.abort()
+    const timer = setTimeout(abort, Math.max(0, pending.created + 300000 - Date.now()))
+    window.addEventListener('pagehide', abort, { once: true })
+    try {
+      lease = await claimOperationCookie(control.signal, true)
+    } finally {
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', abort)
+      root?.removeAttribute('role')
+    }
+  }
   try {
     const transport = createDeviceAccessTransport()
     const config = await loadDeviceAccessHostConfig(transport, origin)

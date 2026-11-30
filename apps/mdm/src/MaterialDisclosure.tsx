@@ -153,8 +153,20 @@ export function MaterialDisclosure({
       if (!permitted || !delivery.isCurrent(epoch)) return
       const input = rssLogin ? (inputOverride ?? originalNow.current) : null
       if (rssLogin && !input) throw { cause: 'client', code: 'authentication_required' }
-      const proofDeadline = input ? (until ?? authorization.getSnapshot().expiresAt) : null
-      if (input && (proofDeadline === null || proofDeadline <= Date.now() / 1000))
+      const proof = authorization.getSnapshot()
+      const matches =
+        input &&
+        proof.context?.purpose === 'mdm.device_access.disclose' &&
+        proof.context.operationId === input.operationId &&
+        proof.context.device === input.target.device &&
+        proof.context.material === input.target.id &&
+        proof.context.version === input.target.version
+      const proofDeadline = input ? (until ?? (matches ? proof.expiresAt : null)) : null
+      if (
+        input &&
+        ((!recover && proofDeadline === null) ||
+          (proofDeadline !== null && proofDeadline <= Date.now() / 1000))
+      )
         throw { cause: 'client', code: 'authentication_expired' }
       if (input && !recover) {
         try {
@@ -330,6 +342,12 @@ export function MaterialDisclosure({
       {rssLogin && !original && (
         <details>
           <summary>{l('恢复已有披露操作', 'Recover an existing disclosure operation')}</summary>
+          <p>
+            {l(
+              '使用相同登录恢复原请求，原授权仍须由服务端确认。已知授权期限继续限制显示，否则明文最多显示 30 秒。关闭或隐藏即清除。',
+              'Recover the original operation with the same session, cookie and exact coordinates. Known proof deadlines still limit display; otherwise plaintext is shown for at most 30 seconds. Closing or hiding clears it.',
+            )}
+          </p>
           <Space wrap>
             <Input
               aria-label={l('已有披露 UUID', 'Existing disclosure UUID')}

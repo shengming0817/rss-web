@@ -756,7 +756,7 @@ async function keycloakOtp() {
   return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 
-async function keycloakSignIn(page, start, mode = 'sso') {
+async function keycloakSignIn(page, start, mode = 'sso', interleave = 'hold') {
   const journey = phase
   await start()
   phase = journey + '-keycloak-form'
@@ -788,23 +788,64 @@ async function keycloakSignIn(page, start, mode = 'sso') {
     await otp.waitFor()
     await otp.fill(await keycloakOtp())
   }
-  phase = journey + '-callback'
-  const result = await response(
-    page,
-    'GET',
-    callbackPath,
-    () => page.locator('#kc-login').click(),
-    303,
-  )
-  require(result.headers()['cache-control']?.includes('no-store'), 'missing callback no-store')
-  require(result.headers()['referrer-policy'] === 'no-referrer', 'missing callback no-referrer')
-  const target = new URL(result.headers().location, origin)
-  const expected = origin + '/auth/resume' + (mode === 'link' ? '?identity_result=linked' : '')
-  require(target.href === expected, 'callback did not settle as expected at ' + target.pathname)
+  let holder = null
   if (mode === 'step-up') {
-    require((await result.headerValue('set-cookie'))?.includes(
-      '__Host-identity-operation=',
-    ), 'step-up callback did not issue the HttpOnly purpose cookie')
+    holder = await page.context().newPage()
+    await holder.goto(origin + tenantPath + '/configurations')
+    await holder.evaluate(
+      () =>
+        new Promise((ready) => {
+          void globalThis.navigator.locks.request('rss.identity.operation-cookie', async () => {
+            await new Promise((release) => {
+              globalThis.releaseCallbackFence = release
+              ready()
+            })
+          })
+        }),
+    )
+  }
+  try {
+    phase = journey + '-callback'
+    const result = await response(
+      page,
+      'GET',
+      callbackPath,
+      () => page.locator('#kc-login').click(),
+      303,
+    )
+    if (holder) {
+      await page.getByRole('status').filter({ hasText: '正在等待其他标签页结束用途操作' }).waitFor()
+      require((await page.getByRole('alert').count()) ===
+        0, 'temporary callback contention became an error page')
+      if (interleave === 'clear-cookie') {
+        await holder.evaluate(async (identity) => {
+          const session = await globalThis.fetch(identity + '/session').then((r) => r.json())
+          const cancelled = await globalThis.fetch(identity + '/webauthn/operation/cancel', {
+            method: 'POST',
+            headers: { 'X-Identity-Request': '1', 'X-CSRF-Token': session.csrfToken },
+          })
+          if (cancelled.status !== 200) throw new Error('cookie cleanup fixture failed')
+        }, identity)
+        require(!(await page.context().cookies(origin)).some(
+          (cookie) => cookie.name === '__Host-identity-operation',
+        ), 'interleaved cleanup did not remove the callback purpose')
+      }
+      await holder.evaluate(() => globalThis.releaseCallbackFence())
+      await page.getByRole('heading', { name: '账户安全', exact: true }).waitFor()
+      checks.push('federated-callback-waits-for-preexisting-tab-lease-and-resumes')
+    }
+    require(result.headers()['cache-control']?.includes('no-store'), 'missing callback no-store')
+    require(result.headers()['referrer-policy'] === 'no-referrer', 'missing callback no-referrer')
+    const target = new URL(result.headers().location, origin)
+    const expected = origin + '/auth/resume' + (mode === 'link' ? '?identity_result=linked' : '')
+    require(target.href === expected, 'callback did not settle as expected at ' + target.pathname)
+    if (mode === 'step-up') {
+      require((await result.headerValue('set-cookie'))?.includes(
+        '__Host-identity-operation=',
+      ), 'step-up callback did not issue the HttpOnly purpose cookie')
+    }
+  } finally {
+    if (holder) await holder.close()
   }
 }
 
@@ -826,7 +867,7 @@ async function verifyOidcPurposes(page, provider, principal) {
     )
       writes.push(path)
   })
-  async function proof(dialog, action) {
+  async function proof(dialog, action, clearPurpose = false) {
     const purpose = phase
     const before = writes.length
     phase = purpose + '-eligible-provider'
@@ -866,6 +907,7 @@ async function verifyOidcPurposes(page, provider, principal) {
         require(headers.cookie && headers['x-csrf-token'], 'purpose request omitted Cookie or CSRF')
       },
       'step-up',
+      clearPurpose ? 'clear-cookie' : 'hold',
     )
     phase = purpose + '-resume'
     await page.waitForURL(origin + tenantPath + '/security')
@@ -880,6 +922,25 @@ async function verifyOidcPurposes(page, provider, principal) {
 
   phase = 'oidc-register-purpose'
   await button(page, '注册 WebAuthn 凭据').click()
+  await proof(registration, '认证注册用途', true)
+  phase = 'oidc-interleaved-cleanup-requires-new-explicit-proof'
+  await button(page, '注册 WebAuthn 凭据').click()
+  await registration.getByLabel('凭据名称', { exact: true }).fill(label)
+  const refused = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === identity + '/webauthn/register/begin',
+  )
+  await button(registration, '明确注册').click()
+  const rejection = await refused
+  require(rejection.status() >= 400 &&
+    rejection.status() < 500, 'lost callback purpose was accepted')
+  await page.getByRole('heading', { name: '账户安全', exact: true }).waitFor()
+  require((await page.evaluate(
+    async (path) => (await globalThis.fetch(path)).status,
+    identity + '/session',
+  )) === 200, 'purpose cleanup invalidated a valid login')
+  checks.push('interleaved-callback-cookie-cleanup-refuses-write-and-keeps-live-session')
   await proof(registration, '认证注册用途')
   phase = 'oidc-purpose-cookie-two-tabs'
   await page.getByRole('alert').filter({ hasText: '联邦用途验证已返回' }).waitFor()
@@ -937,7 +998,8 @@ async function verifyOidcPurposes(page, provider, principal) {
   await button(row, '移除').click()
   await button(removal, '确认移除').click()
   await row.waitFor({ state: 'detached' })
-  require(writes.length === 3, 'explicit credential actions did not settle once each')
+  require(writes.length ===
+    4, 'explicit credential actions did not settle once each after the definite refusal')
   checks.push('oidc-register-and-remove-purpose-cookie-resume-and-explicit-writes')
 }
 
