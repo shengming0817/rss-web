@@ -58,7 +58,7 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
   }
   // The HttpOnly operation cookie is shared by the origin, across tenants and tabs.
   // Web Locks automatically releases a crashed or reloaded document's lease.
-  async function acquire(signal: AbortSignal) {
+  async function acquire(signal: AbortSignal, clearOrphan = true) {
     if (releaseLock || acquiring || cancelling || task) throw new WriteNotDispatched('busy')
     if (!navigator.locks) throw new WriteNotDispatched('unsupported')
     acquiring = true
@@ -79,8 +79,8 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
           .catch(reject)
       })
       if (signal.aborted) throw new WriteNotDispatched('cancelled')
-      // Every new owner clears the actual cookie, including an orphan from an old page.
-      await cancelGrant()
+      // Ordinary writes and new proofs clear orphan cookies; registration consumes its server-issued purpose.
+      if (clearOrphan) await cancelGrant()
       if (ownerEpoch !== epoch || signal.aborted) throw new WriteNotDispatched('cancelled')
     } catch (error) {
       releaseLease()
@@ -288,7 +288,7 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
         grantExpiresAt > Date.now() / 1000
       )
     )
-      await acquire(signal)
+      await acquire(signal, !useRegistrationGrant)
     try {
       return await run(signal, work)
     } catch (error) {
@@ -398,20 +398,24 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
         check(t)
         grantMayExist = false
       }),
-    reauthenticate: (signal) =>
-      ceremony(signal, async (t) => {
+    reauthenticate: async (signal) => {
+      if (releaseLock && grantOperation === 'register') await cancel(grantOwner ?? undefined)
+      return ceremony(signal, async (t) => {
         const expiresAt = await authenticate({ kind: 'register' }, t)
         holdGrant('register', expiresAt)
-      }),
-    prove: (operationId, begin, signal) =>
-      ceremony(signal, async (t) => {
+      })
+    },
+    prove: async (operationId, begin, signal) => {
+      if (releaseLock && grantOperation === uuid(operationId)) await cancel(grantOwner ?? undefined)
+      return ceremony(signal, async (t) => {
         const value = await begin(t.controller.signal)
         active = value.id
         check(t)
         const expiresAt = await prove(value, t)
         holdGrant(uuid(operationId), expiresAt)
         return expiresAt
-      }),
+      })
+    },
     cancel,
   }
 }

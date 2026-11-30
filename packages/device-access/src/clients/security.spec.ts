@@ -68,15 +68,15 @@ function deferred<T>() {
   })
   return { resolve, promise }
 }
-it('cleans the shared cookie before beginning and commits registration exactly once', async () => {
+it('keeps a server-issued federated register purpose and commits registration exactly once', async () => {
   const f = fixture()
   f.replies.push(c(), { id, label: 'new' })
   // challenge() consumes raw wire DTOs; the server sends expires_at.
   f.replies[0] = { id, options: c().options }
   expect(await f.client.register('new', signal)).toEqual({ id, label: 'new' })
-  expect(f.calls.map((o) => o.path.split('/').at(-1))).toEqual(['cancel', 'begin', 'finish'])
+  expect(f.calls.map((o) => o.path.split('/').at(-1))).toEqual(['begin', 'finish'])
   expect(create).toHaveBeenCalledOnce()
-  expect(f.calls[2]?.body).toEqual({ id, response: { id: 'registration', type: 'public-key' } })
+  expect(f.calls[1]?.body).toEqual({ id, response: { id: 'registration', type: 'public-key' } })
 })
 it('returns the formal grant deadline and protects the same operation only', async () => {
   const f = fixture(),
@@ -213,4 +213,15 @@ it('fails closed when browser coordination or WebAuthn is unavailable', async ()
   vi.stubGlobal('PublicKeyCredential', undefined)
   await expect(f.client.register('new', signal)).rejects.toMatchObject({ reason: 'unsupported' })
   expect(f.calls).toHaveLength(0)
+})
+
+it('explicitly renews the same rejected purpose while preserving its operation identity', async () => {
+  const f = fixture(),
+    until = Math.floor(Date.now() / 1000) + 60
+  f.replies.push({ expiresAt: until }, { expiresAt: until })
+  await f.client.prove(id, async () => c(), signal)
+  await f.client.prove(id, async () => c(), signal)
+  const work = vi.fn(async () => true)
+  expect(await f.client.authorized(id, signal, work)).toBe(true)
+  await f.client.cancel(signal)
 })
