@@ -45,11 +45,17 @@ export function createAuthPort(
     'X-Identity-Request': '1',
     ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
   })
-  function read<T>(tenant: string, suffix: string, decode: (value: unknown) => T) {
+  function read<T>(
+    tenant: string,
+    suffix: string,
+    decode: (value: unknown) => T,
+    signal?: AbortSignal,
+  ) {
     return transport.request({
       method: 'GET',
       path: `/api/v1/identity/tenants/{tenant}/${suffix}`,
       pathParams: { tenant: uuid(tenant) },
+      ...(signal ? { signal } : {}),
       successStatus: 200,
       decode,
     })
@@ -81,7 +87,7 @@ export function createAuthPort(
     }
   }
   return {
-    check: (tenant) => read(tenant, 'session', sessionResponse),
+    check: (tenant, signal) => read(tenant, 'session', sessionResponse, signal),
     login: (tenant, login, password, csrf) =>
       write(tenant, 'login', csrf, { login, password }, sessionResponse),
     refresh: (tenant, csrf) => write(tenant, 'session/refresh', csrf, undefined, sessionResponse),

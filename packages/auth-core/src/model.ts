@@ -46,7 +46,7 @@ export type FailureKind =
   | 'rate_limited'
   | 'rejected'
 export interface AuthPort {
-  check(tenant: string): Promise<SessionEnvelope>
+  check(tenant: string, signal?: AbortSignal): Promise<SessionEnvelope>
   login(tenant: string, login: string, password: string, csrf?: string): Promise<SessionEnvelope>
   refresh(tenant: string, csrf: string): Promise<SessionEnvelope>
   reauthenticate(tenant: string, csrf: string, password: string): Promise<SessionEnvelope>

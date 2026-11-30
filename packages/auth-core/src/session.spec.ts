@@ -466,13 +466,18 @@ it('rejects native admission when cancellation occurs while checking the Cookie'
   }))
   await Promise.resolve()
   await Promise.resolve()
-  expect(port.check).toHaveBeenCalledOnce()
+  expect(port.check).toHaveBeenCalledWith(tenant, abort.signal)
+  const restored = owner.check(tenant)
   abort.abort()
   const rejected = expect(attempt).rejects.toThrow('cancelled')
   cookie.resolve(envelope())
   await rejected
+  await restored
+  expect(port.check).toHaveBeenCalledOnce()
   expect(owner.getSnapshot().status).not.toBe('authenticated')
   expect(port.context).not.toHaveBeenCalled()
+  await owner.login(tenant, 'user', 'explicit new password')
+  expect(owner.getSnapshot().status).toBe('authenticated')
 })
 it.each(['principal', 'session'] as const)(
   'rejects a %s Cookie changed by another tab after native completion',
@@ -488,6 +493,8 @@ it.each(['principal', 'session'] as const)(
         principalId: principal,
       })),
     ).rejects.toThrow('Cookie changed')
+    await owner.check(tenant)
+    expect(port.check).toHaveBeenCalledOnce()
     expect(owner.getSnapshot().status).not.toBe('authenticated')
     expect(port.context).not.toHaveBeenCalled()
   },
