@@ -490,7 +490,7 @@ async function managementJourney(page) {
   await cancelled
   await page.waitForFunction(
     async () =>
-      !(await navigator.locks.query()).held.some(
+      !(await globalThis.navigator.locks.query()).held.some(
         (lock) => lock.name === 'rss.identity.operation-cookie',
       ),
   )
@@ -547,7 +547,7 @@ async function managementJourney(page) {
     await sibling.evaluate(
       () =>
         new Promise((ready) => {
-          void navigator.locks.request('rss.identity.operation-cookie', async () => {
+          void globalThis.navigator.locks.request('rss.identity.operation-cookie', async () => {
             await new Promise((release) => {
               globalThis.releaseFixtureCookie = release
               ready()
@@ -567,7 +567,7 @@ async function managementJourney(page) {
     await sibling.evaluate(() => globalThis.releaseFixtureCookie())
     await page.waitForFunction(
       async () =>
-        !(await navigator.locks.query()).held.some(
+        !(await globalThis.navigator.locks.query()).held.some(
           (lock) => lock.name === 'rss.identity.operation-cookie',
         ),
     )

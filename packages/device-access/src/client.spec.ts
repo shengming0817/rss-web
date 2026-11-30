@@ -1,7 +1,13 @@
 import { expect, it, vi } from 'vitest'
 import type { HttpTransport, RequestOptions } from '@rss/api/identity'
 import { createManagementClient } from './client'
-import type { Binding, ConfigurationChange, CredentialPolicy, EnterpriseChange } from './model'
+import type {
+  Binding,
+  BindingInput,
+  ConfigurationChange,
+  CredentialPolicy,
+  EnterpriseChange,
+} from './model'
 const tenant = '11111111-1111-4111-8111-111111111111',
   device = '22222222-2222-4222-8222-222222222222',
   id = '33333333-3333-4333-8333-333333333333',
@@ -413,4 +419,74 @@ it('rejects Platform SSO facts for another device or requested binding', async (
   await expect(
     fixture({ ...value, binding: device }).client.platformStatus(device, id, signal),
   ).rejects.toThrow()
+})
+
+it.each(['macos', 'entra'] as const)(
+  'sends canonical %s account coordinates while preserving account text',
+  async (platform) => {
+    const lower = 'abcdefab-abcd-4abc-8abc-abcdefabcdef',
+      upper = lower.toUpperCase(),
+      denied = { cause: 'wire', status: 403, code: 'permission_denied' }
+    const request = vi.fn(async (_options: RequestOptions<unknown>) => {
+        throw denied
+      }),
+      client = createManagementClient({ request } as unknown as HttpTransport, tenant)
+    const account: BindingInput['action'] = {
+      kind: 'put',
+      instance: upper,
+      principal: upper,
+      policy: upper,
+      account: {
+        kind: 'existing',
+        account:
+          platform === 'macos'
+            ? { platform: 'macos', generatedUid: upper }
+            : {
+                platform: 'windows',
+                sid: 'S-1-5-21-1001',
+                authority: { kind: 'entra', tenantId: upper, objectId: upper },
+              },
+      },
+    }
+    await expect(
+      client.changeBinding(upper, upper, { ...input, operationId: upper, action: account }, signal),
+    ).rejects.toEqual(denied)
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0]![0]).toMatchObject({
+      pathParams: { tenant, device: lower, id: lower },
+      body: {
+        operationId: lower,
+        action: {
+          instance: lower,
+          principal: lower,
+          policy: lower,
+          account: {
+            account:
+              platform === 'macos'
+                ? { platform: 'macos', generatedUid: lower }
+                : {
+                    platform: 'windows',
+                    sid: 'S-1-5-21-1001',
+                    authority: { kind: 'entra', tenantId: lower, objectId: lower },
+                  },
+          },
+        },
+      },
+    })
+  },
+)
+it('canonicalizes subject locators and rejects invalid UUID input before dispatch', async () => {
+  const lower = 'abcdefab-abcd-4abc-8abc-abcdefabcdef',
+    upper = lower.toUpperCase(),
+    denied = { cause: 'wire', status: 403, code: 'permission_denied' }
+  const request = vi.fn(async (_options: RequestOptions<unknown>) => {
+      throw denied
+    }),
+    client = createManagementClient({ request } as unknown as HttpTransport, tenant)
+  await expect(client.enterpriseDetail(`subject:${upper}:${upper}`, signal)).rejects.toEqual(denied)
+  expect(request.mock.calls[0]![0].pathParams?.['id']).toBe(`subject:${lower}:${lower}`)
+  request.mockClear()
+  expect(() => client.configuration('00000000-0000-0000-0000-000000000000', signal)).toThrow()
+  expect(() => client.enterpriseDetail(`subject:${upper}:${upper}:extra`, signal)).toThrow()
+  expect(request).not.toHaveBeenCalled()
 })
