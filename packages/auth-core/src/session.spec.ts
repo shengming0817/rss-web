@@ -460,6 +460,7 @@ it('rejects native admission when cancellation occurs while checking the Cookie'
     cookie = deferred<SessionEnvelope>(),
     abort = new AbortController()
   vi.mocked(port.check).mockReturnValue(cookie.promise)
+  port.classify = () => 'protocol'
   const attempt = owner.loginExternal(tenant, abort.signal, async () => ({
     sessionId,
     principalId: principal,
@@ -473,6 +474,7 @@ it('rejects native admission when cancellation occurs while checking the Cookie'
   cookie.resolve(envelope())
   await rejected
   await restored
+  expect(owner.getSnapshot().status).toBe('anonymous')
   expect(port.check).toHaveBeenCalledOnce()
   expect(owner.getSnapshot().status).not.toBe('authenticated')
   expect(port.context).not.toHaveBeenCalled()
@@ -494,6 +496,7 @@ it.each(['principal', 'session'] as const)(
       })),
     ).rejects.toThrow('Cookie changed')
     await owner.check(tenant)
+    expect(owner.getSnapshot().status).toBe('anonymous')
     expect(port.check).toHaveBeenCalledOnce()
     expect(owner.getSnapshot().status).not.toBe('authenticated')
     expect(port.context).not.toHaveBeenCalled()

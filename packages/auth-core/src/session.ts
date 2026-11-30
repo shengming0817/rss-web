@@ -402,12 +402,8 @@ export function createSession(
           accept(tenant, envelope, expected)
           if (state.status === 'authenticated') await loadContext()
         } catch (error) {
-          if (generation === expected)
-            clear(
-              ['unavailable', 'protocol'].includes(port.classify(error))
-                ? 'unavailable'
-                : 'anonymous',
-            )
+          // Keep explicit login available; passive restore remains fenced until admission.
+          if (generation === expected) clear('anonymous')
           throw error
         }
       })
