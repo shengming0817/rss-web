@@ -153,14 +153,16 @@ export function MaterialDisclosure({
       if (!permitted || !delivery.isCurrent(epoch)) return
       const input = rssLogin ? (inputOverride ?? originalNow.current) : null
       if (rssLogin && !input) throw { cause: 'client', code: 'authentication_required' }
+      const proofDeadline = input ? (until ?? authorization.getSnapshot().expiresAt) : null
+      if (input && (proofDeadline === null || proofDeadline <= Date.now() / 1000))
+        throw { cause: 'client', code: 'authentication_expired' }
       if (input && !recover) {
-        const expiresAt = authorization.getSnapshot().expiresAt
         try {
           authorization.consume(context(input))
         } catch {
           throw { cause: 'client', code: 'authentication_expired' }
         }
-        setUntil(expiresAt)
+        setUntil(proofDeadline)
       }
       if (input) setSent(true)
       try {
@@ -170,8 +172,7 @@ export function MaterialDisclosure({
         if (delivery.isCurrent(epoch) && !controller.signal.aborted) {
           setSecret(value.secret)
           const localDeadline = Date.now() / 1000 + 30
-          const grantDeadline = input ? authorization.getSnapshot().expiresAt : null
-          setUntil(grantDeadline === null ? localDeadline : Math.min(grantDeadline, localDeadline))
+          setUntil(proofDeadline === null ? localDeadline : Math.min(proofDeadline, localDeadline))
           setExpired(false)
           setUnknown(false)
         } else if (input) setUnknown(true)

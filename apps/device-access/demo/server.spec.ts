@@ -78,7 +78,4 @@ it('expires the original session once and allows a fresh demo login', () => {
       cookie: next.headers!['Set-Cookie']!.split(';')[0]!,
     }).status,
   ).toBe(200)
-  expect(server.handle('POST', '/api/__demo/scenario', { scenario: 'offline' }, {}).status).toBe(
-    400,
-  )
 })

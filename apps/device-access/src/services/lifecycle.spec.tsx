@@ -791,4 +791,12 @@ it('labels the device locator and freezes the original public CSR across explici
     operationId: grant.mock.calls[0]![0].operationId,
     secret: 'reentered-secret',
   })
+  await input('#da-registration-csr', 'bmV3LXB1YmxpYy1jc3I=')
+  expect(host.querySelector<HTMLTextAreaElement>('#da-registration-csr')!.value).toBe(
+    'bmV3LXB1YmxpYy1jc3I=',
+  )
+  await input('#da-registration-secret', 'next-secret')
+  await click('明确签发授权')
+  expect(grant.mock.calls[2]![0].csr).toBe('bmV3LXB1YmxpYy1jc3I=')
+  expect(grant.mock.calls[2]![0].operationId).not.toBe(grant.mock.calls[1]![0].operationId)
 })

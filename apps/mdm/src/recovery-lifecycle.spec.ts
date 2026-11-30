@@ -525,3 +525,32 @@ it('expires every ordinary disclosure after thirty seconds without a purpose dea
   expect(host.textContent).not.toContain('short-lived-secret')
   expect(reveal).toHaveBeenCalledTimes(2)
 })
+
+it.each([false, true])(
+  'bounds RSS Login disclosure and recovery by the original five-second proof (%s)',
+  async (recover) => {
+    vi.useFakeTimers()
+    const f = fixture({ finish: vi.fn(async () => Math.floor(Date.now() / 1000) + 5) })
+    const begin = vi
+      .fn<RecoveryCredentials['beginLoginDisclosure']>()
+      .mockResolvedValue({ id: registration, publicKey: { challenge: 'public' } })
+    const reveal = vi.fn<RecoveryCredentials['revealLogin']>()
+    if (recover) reveal.mockRejectedValueOnce({ cause: 'transport' })
+    reveal.mockResolvedValue({ material: material(true), secret: 'five-second-secret' })
+    await render(
+      disclosure(
+        f.runtime,
+        inject<RecoveryCredentials>({ beginLoginDisclosure: begin, revealLogin: reveal }),
+        true,
+      ),
+    )
+    await click('验证此精确披露用途')
+    await click('披露此精确材料')
+    if (recover) await click('显式恢复原披露')
+    expect(host.textContent).toContain('five-second-secret')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5001)
+    })
+    expect(host.textContent).not.toContain('five-second-secret')
+  },
+)

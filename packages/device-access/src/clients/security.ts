@@ -30,8 +30,45 @@ interface Task {
   credentialWriteSent: boolean
   proofFinishSent: boolean
 }
+export interface OperationCookieLease {
+  release(): void
+}
+/** Claim before any asynchronous resume work; no cookie is read or changed here. */
+export async function claimOperationCookie(signal: AbortSignal): Promise<OperationCookieLease> {
+  if (!navigator.locks) throw new WriteNotDispatched('unsupported')
+  return new Promise((resolve, reject) => {
+    void navigator.locks
+      .request('rss.identity.operation-cookie', { ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          reject(new WriteNotDispatched('busy'))
+          return
+        }
+        await new Promise<void>((release) => {
+          if (signal.aborted) {
+            release()
+            reject(new WriteNotDispatched('cancelled'))
+            return
+          }
+          let released = false
+          resolve({
+            release() {
+              if (!released) {
+                released = true
+                release()
+              }
+            },
+          })
+        })
+      })
+      .catch(reject)
+  })
+}
 /** ref: W3C WebAuthn Level 3 §5.1.8/5.1.9/5.1.10. One cancellable browser ceremony owner. */
-export function createSecurityClient(transport: HttpTransport, tenant: string): SecurityClient {
+export function createSecurityClient(
+  transport: HttpTransport,
+  tenant: string,
+  resumed?: { lease: OperationCookieLease; owner: AbortSignal; until: number },
+): SecurityClient {
   let task: Task | null = null,
     active: string | null = null,
     epoch = 0,
@@ -56,6 +93,10 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     releaseLock?.()
     releaseLock = null
   }
+  async function releaseAfterCancellation() {
+    if (cancelling) await cancelling.catch(() => undefined)
+    releaseLease()
+  }
   // The HttpOnly operation cookie is shared by the origin, across tenants and tabs.
   // Web Locks automatically releases a crashed or reloaded document's lease.
   async function acquire(signal: AbortSignal, clearOrphan = true) {
@@ -64,26 +105,14 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     acquiring = true
     const ownerEpoch = epoch
     try {
-      await new Promise<void>((resolve, reject) => {
-        void navigator.locks
-          .request('rss.identity.operation-cookie', { ifAvailable: true }, async (lock) => {
-            if (!lock) {
-              reject(new WriteNotDispatched('busy'))
-              return
-            }
-            await new Promise<void>((release) => {
-              releaseLock = release
-              resolve()
-            })
-          })
-          .catch(reject)
-      })
+      const lease = await claimOperationCookie(signal)
+      releaseLock = lease.release
       if (signal.aborted) throw new WriteNotDispatched('cancelled')
       // Ordinary writes and new proofs clear orphan cookies; registration consumes its server-issued purpose.
       if (clearOrphan) await cancelGrant()
       if (ownerEpoch !== epoch || signal.aborted) throw new WriteNotDispatched('cancelled')
     } catch (error) {
-      releaseLease()
+      await releaseAfterCancellation()
       throw error instanceof WriteNotDispatched
         ? error
         : new WriteNotDispatched('precondition', error)
@@ -221,8 +250,8 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
       if (task === t) task = null
       if (t.epoch !== epoch) {
         if (t.proofFinishSent) await cancelGrant().catch(() => undefined)
-        releaseLease()
-      } else if (!grantMayExist) releaseLease()
+        await releaseAfterCancellation()
+      } else if (!grantMayExist) await releaseAfterCancellation()
     }
   }
   async function prove(value: Challenge, t: Task) {
@@ -269,6 +298,32 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     })
     return prove(value, t)
   }
+  async function business<T>(work: () => Promise<T>): Promise<T> {
+    if (businessDone || task || cancelling) throw new WriteNotDispatched('busy')
+    let finished!: () => void
+    businessDone = new Promise<void>((resolve) => {
+      finished = resolve
+    })
+    try {
+      return await work()
+    } finally {
+      businessDone = null
+      finished()
+    }
+  }
+  if (resumed) {
+    releaseLock = resumed.lease.release
+    grantMayExist = true
+    grantOwner = resumed.owner
+    grantOperation = 'federated'
+    // This bounds local occupancy to the existing flow locator lifetime, not server grant authority.
+    expiryTimer = setTimeout(
+      () => {
+        void cancel().catch(() => undefined)
+      },
+      Math.max(0, resumed.until - Date.now()),
+    )
+  }
   async function ceremony<T>(
     signal: AbortSignal,
     work: (t: Task) => Promise<T>,
@@ -284,15 +339,15 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
       !(
         useRegistrationGrant &&
         releaseLock &&
-        grantOperation === 'register' &&
-        grantExpiresAt > Date.now() / 1000
+        (grantOperation === 'federated' ||
+          (grantOperation === 'register' && grantExpiresAt > Date.now() / 1000))
       )
     )
       await acquire(signal, !useRegistrationGrant)
     try {
       return await run(signal, work)
     } catch (error) {
-      if (!task) releaseLease()
+      if (!task && !grantMayExist) await releaseAfterCancellation()
       throw error
     }
   }
@@ -301,27 +356,18 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
       if (!releaseLock || grantOperation !== operationId || grantExpiresAt <= Date.now() / 1000)
         throw new WriteNotDispatched('expired')
       if (signal.aborted) throw new WriteNotDispatched('cancelled')
-      if (businessDone || task || cancelling) throw new WriteNotDispatched('busy')
-      let release!: () => void
-      businessDone = new Promise<void>((resolve) => {
-        release = resolve
-      })
-      try {
-        return await work()
-      } finally {
-        businessDone = null
-        release()
-      }
+      return business(work)
     },
     ordinary: async (signal, work) => {
       await acquire(signal)
       try {
         if (signal.aborted) throw new WriteNotDispatched('cancelled')
-        return await work()
+        return await business(work)
       } finally {
-        releaseLease()
+        await releaseAfterCancellation()
       }
     },
+    federated: () => grantOperation === 'federated',
     list: (signal) =>
       transport.request({
         method: 'GET',
@@ -380,8 +426,26 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
         },
         true,
       ),
-    remove: (id, signal) =>
-      ceremony(signal, async (t) => {
+    remove: async (id, signal) => {
+      if (releaseLock && grantOperation === 'federated') {
+        if (signal.aborted) throw new WriteNotDispatched('cancelled')
+        await business(async () => {
+          await transport.request({
+            method: 'POST',
+            path: root + '/credentials/{credential}/remove',
+            pathParams: { ...params, credential: id },
+            signal,
+            successStatus: 200,
+            decode: (v) => {
+              same(closed(v, ['removed'])['removed'], true)
+            },
+          })
+        })
+        grantMayExist = false
+        await releaseAfterCancellation()
+        return
+      }
+      return ceremony(signal, async (t) => {
         await authenticate({ kind: 'remove', credential: uuid(id) }, t)
         check(t)
         t.credentialWriteSent = true
@@ -397,7 +461,8 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
         })
         check(t)
         grantMayExist = false
-      }),
+      })
+    },
     reauthenticate: async (signal) => {
       if (releaseLock && grantOperation === 'register') await cancel(grantOwner ?? undefined)
       return ceremony(signal, async (t) => {

@@ -206,7 +206,11 @@ function RegistrationGrant({ device }: { device?: string }) {
           <Input.TextArea
             id="da-registration-csr"
             disabled={mutation.locked}
-            value={mutation.state.receipt?.kind === 'grant' ? mutation.state.receipt.csr : csr}
+            value={
+              mutation.locked && mutation.state.receipt?.kind === 'grant'
+                ? mutation.state.receipt.csr
+                : csr
+            }
             onChange={(event) => setCsr(event.target.value)}
           />
         </Form.Item>

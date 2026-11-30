@@ -115,9 +115,14 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
     if (!valid() || !provider || busy) return
     setBusy(true)
     try {
-      const target = await r.session.stepUp(
-        provider,
-        selected ? { kind: 'remove', credential: selected.id } : { kind: 'register' },
+      const control = new AbortController()
+      controller.current = control
+      await r.security.cancel()
+      const target = await r.security.ordinary(control.signal, () =>
+        r.session.stepUp(
+          provider!,
+          selected ? { kind: 'remove', credential: selected.id } : { kind: 'register' },
+        ),
       )
       if (!valid()) return
       r.flows.save('step-up', r.tenant)
@@ -182,6 +187,13 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
     <>
       <div className="da-toolbar">
         <h1>账户安全</h1>
+        {r.security.federated() && (
+          <Alert
+            type="info"
+            title="联邦用途验证已返回，请重新选择原凭据任务并明确执行。其他标签页会等待此用途结束。"
+            action={<Button onClick={cancel}>结束此用途验证</Button>}
+          />
+        )}
         <Button disabled={register.locked} onClick={() => setOpen(true)}>
           注册 WebAuthn 凭据
         </Button>

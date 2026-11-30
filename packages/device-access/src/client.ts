@@ -24,6 +24,7 @@ import {
 } from './model'
 import { same } from './model/decode'
 export interface SecurityClient {
+  federated(): boolean
   list(signal: AbortSignal): Promise<Credential[]>
   register(label: string, signal: AbortSignal): Promise<Credential>
   remove(id: string, signal: AbortSignal): Promise<void>
@@ -147,7 +148,7 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
         },
         (value) => {
           same(value.device, device)
-          if (bindingId !== null) same(value.binding, bindingId)
+          same(value.binding, bindingId)
           return value
         },
       )
@@ -540,5 +541,9 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
   }
 }
 export type DeviceAccessClient = ReturnType<typeof createManagementClient>
-export { createSecurityClient } from './clients/security'
+export {
+  createSecurityClient,
+  claimOperationCookie,
+  type OperationCookieLease,
+} from './clients/security'
 export type { Challenge } from './clients/security'

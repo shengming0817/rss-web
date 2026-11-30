@@ -278,7 +278,7 @@ export function createOperationAuthorization(
         publish('expired', attempt)
         throw new Error('Operation authorization expired')
       }
-      publish('consumed', attempt)
+      publish('consumed', attempt, state.expiresAt)
       // Keep the owner until explicit cleanup. A second page cannot overwrite a pending disclosure proof.
     },
     expire(): void {

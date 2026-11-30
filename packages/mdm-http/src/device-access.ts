@@ -124,7 +124,7 @@ export function createDeviceAccessAdapter(
           signal,
         },
         (value) => {
-          if (value.device !== device || (bindingId && value.binding !== bindingId))
+          if (value.device !== device || value.binding !== (bindingId ?? null))
             throw new Error('Wrong Platform SSO status')
           return {
             device: value.device,

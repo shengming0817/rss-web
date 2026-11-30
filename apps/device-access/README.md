@@ -65,3 +65,5 @@ pnpm generate:contracts
 用途 Cookie 由同源 Web Locks 独占协调，覆盖标签页和页面重载。用途验证保留服务端正式期限，发送前再次核对操作号与期限；普通配置发布先在同一锁内清理实际 Cookie。清理失败属于尚未发送，可以明确重试。需要 Web Locks 与 WebAuthn JSON 能力的操作在浏览器缺失能力时停止发送。业务 401 由现有会话 owner 查询 Identity；同一登录仍有效时保留原操作，真实会话失效时退出。UUID 字段统一规范化，RP ID、回调与其他自由文本保留原文。未知创建按精确对象锁定，并在未决操作列表保留回执坐标，其他对象可继续使用。
 
 参考：[W3C Web Locks](https://www.w3.org/TR/web-locks/) 的同源排他锁与文档退出释放语义；[RFC 9562 §4](https://www.rfc-editor.org/rfc/rfc9562.html#section-4) 的 UUID 文本格式。
+
+联邦用途回跳在异步读取配置和 Identity 之前取得同源租约，确认会话后交接到同一个 SecurityClient，保留至显式注册、移除或取消。现有五分钟 flow locator 只限制本地租约占用；实际用途与期限仍由服务端 Cookie 校验，不推导为管理写入的用途授权。普通写在途取消会等待该请求及其清理完成，再释放租约。不会持久化 Cookie、认证状态或额外回跳资料。

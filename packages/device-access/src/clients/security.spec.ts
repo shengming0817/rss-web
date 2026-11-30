@@ -225,3 +225,90 @@ it('explicitly renews the same rejected purpose while preserving its operation i
   expect(await f.client.authorized(id, signal, work)).toBe(true)
   await f.client.cancel(signal)
 })
+it('holds an ordinary write lease through cancellation until the original business work settles', async () => {
+  const a = fixture(),
+    b = fixture(),
+    work = deferred<boolean>()
+  const first = a.client.ordinary(signal, () => work.promise)
+  await vi.waitFor(() => expect(a.calls).toHaveLength(1))
+  const cancelled = a.client.cancel()
+  await expect(b.client.ordinary(signal, async () => true)).rejects.toMatchObject({
+    reason: 'busy',
+  })
+  work.resolve(true)
+  await first
+  await cancelled
+  expect(await b.client.ordinary(signal, async () => true)).toBe(true)
+})
+it('keeps a federated callback cookie reserved until explicit registration or removal', async () => {
+  const { claimOperationCookie } = await import('./security')
+  const lease = await claimOperationCookie(signal),
+    ordinary = fixture()
+  const calls: RequestOptions<unknown>[] = []
+  const client = createSecurityClient(
+    {
+      request: async (o: RequestOptions<unknown>) => {
+        calls.push(o)
+        return o.decode(
+          o.path.endsWith('/begin') ? { id, options: c().options } : { id, label: 'federated' },
+        )
+      },
+    } as HttpTransport,
+    tenant,
+    { lease, owner: signal, until: Date.now() + 300000 },
+  )
+  expect(client.federated()).toBe(true)
+  await expect(ordinary.client.ordinary(signal, async () => true)).rejects.toMatchObject({
+    reason: 'busy',
+  })
+  expect(ordinary.calls).toHaveLength(0)
+  await client.register('federated', signal)
+  expect(calls.map((o) => o.path.split('/').at(-1))).toEqual(['begin', 'finish'])
+  expect(await ordinary.client.ordinary(signal, async () => true)).toBe(true)
+  const removalLease = await claimOperationCookie(signal)
+  const removeCalls: RequestOptions<unknown>[] = []
+  const removal = createSecurityClient(
+    {
+      request: async (o: RequestOptions<unknown>) => {
+        removeCalls.push(o)
+        return o.decode({ removed: true })
+      },
+    } as HttpTransport,
+    tenant,
+    { lease: removalLease, owner: signal, until: Date.now() + 300000 },
+  )
+  await removal.remove(id, signal)
+  expect(removeCalls.map((o) => o.path)).toEqual([
+    '/api/v1/identity/tenants/{tenant}/webauthn/credentials/{credential}/remove',
+  ])
+})
+it('keeps a resumed purpose leased until concurrent removal cleanup has finished', async () => {
+  const { claimOperationCookie } = await import('./security')
+  const lease = await claimOperationCookie(signal),
+    result = deferred<unknown>(),
+    cleanup = deferred<unknown>(),
+    b = fixture()
+  const calls: RequestOptions<unknown>[] = []
+  const client = createSecurityClient(
+    {
+      request: async (o: RequestOptions<unknown>) => {
+        calls.push(o)
+        return o.decode(await (o.path.endsWith('/remove') ? result.promise : cleanup.promise))
+      },
+    } as HttpTransport,
+    tenant,
+    { lease, owner: signal, until: Date.now() + 300000 },
+  )
+  const removed = client.remove(id, signal)
+  await vi.waitFor(() => expect(calls).toHaveLength(1))
+  const cancelled = client.cancel()
+  result.resolve({ removed: true })
+  await vi.waitFor(() => expect(calls.some((o) => o.path.endsWith('/operation/cancel'))).toBe(true))
+  await expect(b.client.ordinary(signal, async () => true)).rejects.toMatchObject({
+    reason: 'busy',
+  })
+  cleanup.resolve({ cancelled: true })
+  await removed
+  await cancelled
+  expect(await b.client.ordinary(signal, async () => true)).toBe(true)
+})

@@ -413,6 +413,14 @@ it('rejects Platform SSO facts for another device or requested binding', async (
     userRegistration: 'unobserved',
   }
   expect(await fixture(value).client.platformStatus(device, id, signal)).toEqual(value)
+  await expect(fixture(value).client.platformStatus(device, null, signal)).rejects.toThrow()
+  expect(
+    await fixture({ ...value, binding: null, bindingGeneration: null }).client.platformStatus(
+      device,
+      null,
+      signal,
+    ),
+  ).toMatchObject({ binding: null })
   await expect(
     fixture({ ...value, device: id }).client.platformStatus(device, id, signal),
   ).rejects.toThrow()

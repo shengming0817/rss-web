@@ -881,6 +881,42 @@ async function verifyOidcPurposes(page, provider, principal) {
   phase = 'oidc-register-purpose'
   await button(page, '注册 WebAuthn 凭据').click()
   await proof(registration, '认证注册用途')
+  phase = 'oidc-purpose-cookie-two-tabs'
+  await page.getByRole('alert').filter({ hasText: '联邦用途验证已返回' }).waitFor()
+  const callbackCookie = (await page.context().cookies(origin)).find(
+    (cookie) => cookie.name === '__Host-identity-operation',
+  )?.value
+  require(callbackCookie, 'federated callback cookie was not present')
+  const sibling = await page.context().newPage()
+  try {
+    let posted = false
+    sibling.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        [
+          '/api/v1' + tenantPath + '/device-access/configurations',
+          identity + '/webauthn/operation/cancel',
+        ].includes(new URL(request.url()).pathname)
+      )
+        posted = true
+    })
+    await sibling.goto(origin + tenantPath + '/configurations')
+    await sibling
+      .getByRole('row')
+      .filter({ hasText: fixture.managementCase.policy })
+      .getByRole('button', { name: '读取详情', exact: true })
+      .click()
+    const editor = sibling.getByRole('dialog', { name: '登录配置', exact: true })
+    await editor.getByRole('button', { name: '明确发布', exact: true }).click()
+    await editor.getByRole('status').filter({ hasText: '另一个认证任务' }).waitFor()
+    require(!posted, 'another tab dispatched cleanup or publication over a federated purpose')
+    require((await page.context().cookies(origin)).find(
+      (cookie) => cookie.name === '__Host-identity-operation',
+    )?.value === callbackCookie, 'another tab cleared the federated callback purpose')
+    checks.push('federated-callback-cookie-held-until-explicit-consumption-across-tabs')
+  } finally {
+    await sibling.close()
+  }
   phase = 'oidc-explicit-register'
   await button(page, '注册 WebAuthn 凭据').click()
   await registration.getByLabel('凭据名称', { exact: true }).fill(label)
