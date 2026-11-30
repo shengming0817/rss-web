@@ -517,4 +517,11 @@ it('expires every ordinary disclosure after thirty seconds without a purpose dea
   })
   expect(host.textContent).not.toContain('short-lived-secret')
   expect(reveal).toHaveBeenCalledOnce()
+  await click('披露此精确材料')
+  expect(host.textContent).toContain('short-lived-secret')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001)
+  })
+  expect(host.textContent).not.toContain('short-lived-secret')
+  expect(reveal).toHaveBeenCalledTimes(2)
 })

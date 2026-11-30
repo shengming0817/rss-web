@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { Alert, Button, Form, Input, InputNumber, Select, Space, Tabs } from 'antd'
+import { Alert, Button, Form, Input, InputNumber, Popconfirm, Select, Space, Tabs } from 'antd'
 import { useDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
@@ -9,7 +9,7 @@ import { Facts } from '../../ui/management'
 import { BindingPanel } from './Bindings'
 import { RecoveryPanel } from './Recovery'
 export const validDevice = (id: string) =>
-  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) &&
+  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) &&
   id !== '00000000-0000-0000-0000-000000000000'
 export function Computers() {
   const [device, setDevice] = useState(''),
@@ -18,9 +18,13 @@ export function Computers() {
     <>
       <h1>设备定位</h1>
       <p>填写正式 DA 注册返回的设备 UUID。</p>
-      <Form layout="inline" onFinish={() => navigate(`/computers/${device}/status`)}>
-        <Form.Item label="DA 设备 UUID">
-          <Input value={device} onChange={(e) => setDevice(e.target.value)} />
+      <Form layout="inline" onFinish={() => navigate(`/computers/${device.toLowerCase()}/status`)}>
+        <Form.Item label="DA 设备 UUID" htmlFor="da-device-locator">
+          <Input
+            id="da-device-locator"
+            value={device}
+            onChange={(e) => setDevice(e.target.value)}
+          />
         </Form.Item>
         <Button htmlType="submit" disabled={!validDevice(device)}>
           打开设备
@@ -31,7 +35,8 @@ export function Computers() {
   )
 }
 export function ComputerDetail() {
-  const { deviceId = '', tab = 'status' } = useParams(),
+  const { deviceId: rawDevice = '', tab = 'status' } = useParams(),
+    deviceId = rawDevice.toLowerCase(),
     navigate = useNavigate()
   if (!validDevice(deviceId)) return <Alert type="error" title="无效的 DA 设备标识" />
   return (
@@ -100,9 +105,13 @@ function DeviceStatus({ device }: { device: string }) {
       <ReadState {...configuration} />
       <Facts value={configuration.data} />
       <h2>Platform SSO</h2>
-      <Form layout="inline" onFinish={() => setSelected(binding || null)}>
-        <Form.Item label="用户绑定 UUID（留空查看设备级状态）">
-          <Input value={binding} onChange={(e) => setBinding(e.target.value)} />
+      <Form layout="inline" onFinish={() => setSelected(binding.toLowerCase() || null)}>
+        <Form.Item label="用户绑定 UUID（留空查看设备级状态）" htmlFor="da-status-binding">
+          <Input
+            id="da-status-binding"
+            value={binding}
+            onChange={(e) => setBinding(e.target.value)}
+          />
         </Form.Item>
         <Button htmlType="submit" disabled={!!binding && !validDevice(binding)}>
           读取所选绑定状态
@@ -165,7 +174,12 @@ function RegistrationGrant({ device }: { device?: string }) {
   const originalExpiry =
     mutation.state.receipt?.kind === 'grant' ? mutation.state.receipt.expiresInSeconds : expires
   async function issue(recover = false) {
-    const input = { csr, secret, expiresInSeconds: recover ? originalExpiry : expires }
+    const original = mutation.state.receipt
+    const input = {
+      csr: recover && original?.kind === 'grant' ? original.csr : csr,
+      secret,
+      expiresInSeconds: recover ? originalExpiry : expires,
+    }
     setSecret('')
     const work = (operationId: string, signal: AbortSignal) =>
       device
@@ -178,6 +192,7 @@ function RegistrationGrant({ device }: { device?: string }) {
             kind: 'grant',
             object: device ?? r.tenant,
             expiresInSeconds: input.expiresInSeconds,
+            csr: input.csr,
           })
           return work(operationId, signal)
         })
@@ -190,7 +205,8 @@ function RegistrationGrant({ device }: { device?: string }) {
         <Form.Item label="设备 CSR（Base64 DER）" htmlFor="da-registration-csr">
           <Input.TextArea
             id="da-registration-csr"
-            value={csr}
+            disabled={mutation.locked}
+            value={mutation.state.receipt?.kind === 'grant' ? mutation.state.receipt.csr : csr}
             onChange={(event) => setCsr(event.target.value)}
           />
         </Form.Item>
@@ -219,7 +235,7 @@ function RegistrationGrant({ device }: { device?: string }) {
       </Form>
       <WriteStatus state={mutation.state} />
       {['unknown', 'accepted'].includes(mutation.state.state) && (
-        <Button disabled={!csr || !secret} onClick={() => void issue(true)}>
+        <Button disabled={!secret} onClick={() => void issue(true)}>
           使用原编号和原输入明确重试授权
         </Button>
       )}
@@ -256,8 +272,12 @@ function RegistrationRevocation({ device }: { device: string }) {
       </Button>
       <WriteStatus state={mutation.state} />
       {['unknown', 'accepted'].includes(mutation.state.state) && (
-        <Button
-          onClick={() =>
+        <Popconfirm
+          title="明确重试撤销当前注册？"
+          description="若原请求未送达，本次会撤销当前注册，可能包括后来替换的凭据。取消可保留原结果未知。"
+          okText="明确重试撤销"
+          cancelText="保留未知"
+          onConfirm={() =>
             void mutation
               .query(
                 (operationId, signal) => r.client.revokeRegistration(device, operationId, signal),
@@ -268,8 +288,8 @@ function RegistrationRevocation({ device }: { device: string }) {
               })
           }
         >
-          以原操作编号显式核对撤销
-        </Button>
+          <Button danger>以原操作编号明确重试撤销当前注册</Button>
+        </Popconfirm>
       )}
       <p>撤销回执确认服务端事实；离线设备实际应用需要设备观察。</p>
       <Facts value={result} />

@@ -1,28 +1,16 @@
+import { WriteNotDispatched } from '@rss/device-access/model'
 import { isRssApiError } from '@rss/api/identity'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { identityKey, useDa, useIdentity, type ReceiptCoordinates } from '../context'
 import { errorMessage, needsProof, uncertain } from './status'
 export type { WriteState } from '../context'
 const notifications = new WeakMap<object, { version: number; listeners: Set<() => void> }>()
-/** This registry contains operation locators only. Reloads and remounts cannot unlock unknown writes. */
-export function useMutation(key: string, options: { cas?: boolean } = {}) {
-  const r = useDa()
-  useIdentity()
-  const identity = identityKey(r.session),
-    unresolved = [...r.writes.entries()].find(
-      ([scope, value]) =>
-        scope.startsWith(`${identity}/`) && value.object === key && value.state !== 'idle',
-    ),
-    scope = unresolved?.[0] ?? `${identity}/${key}`
-  const active = useRef(scope)
-  active.current = scope
-  const lifetime = useRef(0),
-    controller = useRef<AbortController | null>(null),
-    querying = useRef(false)
-  let changes = notifications.get(r.writes)
+export function useWrites() {
+  const { writes } = useDa()
+  let changes = notifications.get(writes)
   if (!changes) {
     changes = { version: 0, listeners: new Set() }
-    notifications.set(r.writes, changes)
+    notifications.set(writes, changes)
   }
   const events = changes
   useSyncExternalStore(
@@ -38,6 +26,24 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
     events.version++
     events.listeners.forEach((listener) => listener())
   }
+  return { writes, update }
+}
+/** This registry contains operation locators only. Editors in the current login cannot unlock unknown writes by remounting. */
+export function useMutation(key: string, options: { cas?: boolean } = {}) {
+  const r = useDa()
+  useIdentity()
+  const identity = identityKey(r.session),
+    unresolved = [...r.writes.entries()].find(
+      ([scope, value]) =>
+        scope.startsWith(`${identity}/`) && value.object === key && value.state !== 'idle',
+    ),
+    scope = unresolved?.[0] ?? `${identity}/${key}`
+  const active = useRef(scope)
+  active.current = scope
+  const lifetime = useRef(0),
+    controller = useRef<AbortController | null>(null),
+    querying = useRef(false)
+  const { update } = useWrites()
   let state = r.writes.get(scope)
   if (!state) {
     state = { id: '', state: 'idle', message: '', proof: false, review: false }
@@ -79,6 +85,12 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
       (entry.prepared && entry.proof)
     )
       return
+    if (entry.prepared && (!entry.proofExpiresAt || entry.proofExpiresAt <= Date.now() / 1000)) {
+      entry.proof = true
+      entry.message = '用途授权已过期，请重新验证原操作。'
+      update()
+      return
+    }
     const version = lifetime.current
     const nextId = (entry.proof || entry.prepared) && entry.id ? entry.id : crypto.randomUUID()
     if (nextId !== entry.id) {
@@ -202,23 +214,31 @@ export function useMutation(key: string, options: { cas?: boolean } = {}) {
         update()
       }
     },
-    proved: () => {
+    proved: (expiresAt: number) => {
       if (entry.prepared && entry.state === 'idle' && identityKey(r.session) === identity) {
         entry.proof = false
+        entry.proofExpiresAt = expiresAt
         update()
       }
     },
     expireProof: () => {
-      if (entry.prepared && entry.state === 'idle') {
-        entry.proof = true
-        update()
-      }
+      entry.proofExpiresAt = 0
+      if (entry.prepared && entry.state === 'idle') entry.proof = true
+      if (entry.state === 'unknown') entry.message = '原用途证明已失效；原操作结果保持未知。'
+      update()
     },
     remember: (coordinates: ReceiptCoordinates, objectKey?: string) => {
       if (entry.state !== 'busy' || !identity || identityKey(r.session) !== identity)
         throw new Error('No active original request')
       if (entry.receipt && JSON.stringify(entry.receipt) !== JSON.stringify(coordinates))
         throw new Error('Original receipt coordinates changed')
+      if (
+        objectKey &&
+        [...r.writes.values()].some(
+          (other) => other !== entry && other.object === objectKey && other.state !== 'idle',
+        )
+      )
+        throw new WriteNotDispatched('busy')
       entry.receipt = Object.freeze({ ...coordinates })
       entry.object = objectKey
     },

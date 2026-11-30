@@ -1,6 +1,6 @@
 import type { HttpTransport } from '@rss/api/identity'
 import type { Credential } from '../model'
-import { CapabilityUnavailable, CredentialWriteNotDispatched } from '../model'
+import { CapabilityUnavailable, WriteNotDispatched } from '../model'
 import { closed, object, text, count, uuid, list, same } from '../model/decode'
 import type { SecurityClient } from '../client'
 export interface Challenge {
@@ -40,6 +40,68 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     cancelling: Promise<void> | null = null,
     cancellingGrant: Promise<void> | null = null,
     cancellationUnconfirmed = false
+  let releaseLock: (() => void) | null = null,
+    acquiring = false,
+    businessDone: Promise<void> | null = null,
+    grantOperation: string | null = null,
+    grantExpiresAt = 0,
+    expiryTimer: ReturnType<typeof setTimeout> | undefined
+  function releaseLease() {
+    clearTimeout(expiryTimer)
+    grantMayExist = false
+    grantOwner = null
+    grantOperation = null
+    grantExpiresAt = 0
+    cancellationUnconfirmed = false
+    releaseLock?.()
+    releaseLock = null
+  }
+  // The HttpOnly operation cookie is shared by the origin, across tenants and tabs.
+  // Web Locks automatically releases a crashed or reloaded document's lease.
+  async function acquire(signal: AbortSignal) {
+    if (releaseLock || acquiring || cancelling || task) throw new WriteNotDispatched('busy')
+    if (!navigator.locks) throw new WriteNotDispatched('unsupported')
+    acquiring = true
+    const ownerEpoch = epoch
+    try {
+      await new Promise<void>((resolve, reject) => {
+        void navigator.locks
+          .request('rss.identity.operation-cookie', { ifAvailable: true }, async (lock) => {
+            if (!lock) {
+              reject(new WriteNotDispatched('busy'))
+              return
+            }
+            await new Promise<void>((release) => {
+              releaseLock = release
+              resolve()
+            })
+          })
+          .catch(reject)
+      })
+      if (signal.aborted) throw new WriteNotDispatched('cancelled')
+      // Every new owner clears the actual cookie, including an orphan from an old page.
+      await cancelGrant()
+      if (ownerEpoch !== epoch || signal.aborted) throw new WriteNotDispatched('cancelled')
+    } catch (error) {
+      releaseLease()
+      throw error instanceof WriteNotDispatched
+        ? error
+        : new WriteNotDispatched('precondition', error)
+    } finally {
+      acquiring = false
+    }
+  }
+  function holdGrant(operation: string, expiresAt: number) {
+    grantOperation = operation
+    grantExpiresAt = expiresAt
+    clearTimeout(expiryTimer)
+    expiryTimer = setTimeout(
+      () => {
+        void cancel().catch(() => undefined)
+      },
+      Math.max(0, Math.min(2147483647, expiresAt * 1000 - Date.now())),
+    )
+  }
   const root = '/api/v1/identity/tenants/{tenant}/webauthn',
     params = { tenant: uuid(tenant) }
   function codec() {
@@ -101,6 +163,7 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     active = null
     const pending = (async () => {
       try {
+        if (businessDone) await businessDone
         if (id) await cancelCeremony(id)
       } finally {
         if (grant) await cancelGrant()
@@ -108,18 +171,19 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     })()
     cancelling = pending.finally(() => {
       cancelling = null
+      if (!task && !acquiring) releaseLease()
     })
     return cancelling
   }
   async function run<T>(external: AbortSignal, work: (t: Task) => Promise<T>): Promise<T> {
-    if (task || cancelling || cancellingGrant) throw new CredentialWriteNotDispatched('busy')
+    if (task || cancelling || cancellingGrant) throw new WriteNotDispatched('busy')
     if (cancellationUnconfirmed) {
       try {
         await cancel()
       } catch (error) {
-        throw new CredentialWriteNotDispatched('precondition', error)
+        throw new WriteNotDispatched('precondition', error)
       }
-      if (task || cancelling || cancellingGrant) throw new CredentialWriteNotDispatched('busy')
+      if (task || cancelling || cancellingGrant) throw new WriteNotDispatched('busy')
     }
     const t: Task = {
       owner: external,
@@ -141,8 +205,8 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
       active = null
       if (!t.credentialWriteSent) {
         if (pending) await cancelCeremony(pending).catch(() => undefined)
-        if (t.proofFinishSent) await cancelGrant().catch(() => undefined)
-        throw new CredentialWriteNotDispatched(
+        if (t.proofFinishSent && t.epoch === epoch) await cancelGrant().catch(() => undefined)
+        throw new WriteNotDispatched(
           error instanceof CapabilityUnavailable
             ? 'unsupported'
             : error instanceof DOMException
@@ -155,6 +219,10 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     } finally {
       external.removeEventListener('abort', abort)
       if (task === t) task = null
+      if (t.epoch !== epoch) {
+        if (t.proofFinishSent) await cancelGrant().catch(() => undefined)
+        releaseLease()
+      } else if (!grantMayExist) releaseLease()
     }
   }
   async function prove(value: Challenge, t: Task) {
@@ -173,7 +241,7 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     grantMayExist = true
     grantOwner = t.owner
     t.proofFinishSent = true
-    await transport.request({
+    const expiresAt = await transport.request({
       method: 'POST',
       path: root + '/authenticate/finish',
       pathParams: params,
@@ -184,6 +252,7 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     })
     check(t)
     active = null
+    return expiresAt
   }
   async function authenticate(
     operation: { kind: 'register' } | { kind: 'remove'; credential: string },
@@ -198,9 +267,61 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
       successStatus: 200,
       decode: challenge,
     })
-    await prove(value, t)
+    return prove(value, t)
+  }
+  async function ceremony<T>(
+    signal: AbortSignal,
+    work: (t: Task) => Promise<T>,
+    useRegistrationGrant = false,
+  ): Promise<T> {
+    if (task || acquiring || cancelling || businessDone) throw new WriteNotDispatched('busy')
+    try {
+      codec()
+    } catch (error) {
+      throw new WriteNotDispatched('unsupported', error)
+    }
+    if (
+      !(
+        useRegistrationGrant &&
+        releaseLock &&
+        grantOperation === 'register' &&
+        grantExpiresAt > Date.now() / 1000
+      )
+    )
+      await acquire(signal)
+    try {
+      return await run(signal, work)
+    } catch (error) {
+      if (!task) releaseLease()
+      throw error
+    }
   }
   return {
+    authorized: async (operationId, signal, work) => {
+      if (!releaseLock || grantOperation !== operationId || grantExpiresAt <= Date.now() / 1000)
+        throw new WriteNotDispatched('expired')
+      if (signal.aborted) throw new WriteNotDispatched('cancelled')
+      if (businessDone || task || cancelling) throw new WriteNotDispatched('busy')
+      let release!: () => void
+      businessDone = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      try {
+        return await work()
+      } finally {
+        businessDone = null
+        release()
+      }
+    },
+    ordinary: async (signal, work) => {
+      await acquire(signal)
+      try {
+        if (signal.aborted) throw new WriteNotDispatched('cancelled')
+        return await work()
+      } finally {
+        releaseLease()
+      }
+    },
     list: (signal) =>
       transport.request({
         method: 'GET',
@@ -215,47 +336,52 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
           }),
       }),
     register: (label, signal) =>
-      run(signal, async (t) => {
-        const value = await transport.request({
-          method: 'POST',
-          path: root + '/register/begin',
-          pathParams: params,
-          body: { label: text(label, 128), recover: false },
-          signal: t.controller.signal,
-          successStatus: 200,
-          decode: challenge,
-        })
-        active = value.id
-        check(t)
-        if (value.expiresAt !== null && value.expiresAt <= Date.now() / 1000)
-          throw new DOMException('Ceremony expired', 'NotAllowedError')
-        const cred = await navigator.credentials.create({
-          publicKey: codec().parseCreationOptionsFromJSON(value.options['publicKey']),
-          signal: t.controller.signal,
-        })
-        check(t)
-        if (!cred) throw new DOMException('Ceremony cancelled', 'NotAllowedError')
-        if (typeof (cred as JsonCredential).toJSON !== 'function')
-          throw new CapabilityUnavailable('webauthn_browser')
-        t.credentialWriteSent = true
-        const result = await transport.request({
-          method: 'POST',
-          path: root + '/register/finish',
-          pathParams: params,
-          body: { id: value.id, response: (cred as JsonCredential).toJSON() },
-          signal: t.controller.signal,
-          successStatus: 200,
-          decode(v): Credential {
-            const r = closed(v, ['id', 'label'])
-            return { id: uuid(r['id']), label: text(r['label']) }
-          },
-        })
-        check(t)
-        active = null
-        return result
-      }),
+      ceremony(
+        signal,
+        async (t) => {
+          const value = await transport.request({
+            method: 'POST',
+            path: root + '/register/begin',
+            pathParams: params,
+            body: { label: text(label, 128), recover: false },
+            signal: t.controller.signal,
+            successStatus: 200,
+            decode: challenge,
+          })
+          active = value.id
+          check(t)
+          if (value.expiresAt !== null && value.expiresAt <= Date.now() / 1000)
+            throw new DOMException('Ceremony expired', 'NotAllowedError')
+          const cred = await navigator.credentials.create({
+            publicKey: codec().parseCreationOptionsFromJSON(value.options['publicKey']),
+            signal: t.controller.signal,
+          })
+          check(t)
+          if (!cred) throw new DOMException('Ceremony cancelled', 'NotAllowedError')
+          if (typeof (cred as JsonCredential).toJSON !== 'function')
+            throw new CapabilityUnavailable('webauthn_browser')
+          t.credentialWriteSent = true
+          const result = await transport.request({
+            method: 'POST',
+            path: root + '/register/finish',
+            pathParams: params,
+            body: { id: value.id, response: (cred as JsonCredential).toJSON() },
+            signal: t.controller.signal,
+            successStatus: 200,
+            decode(v): Credential {
+              const r = closed(v, ['id', 'label'])
+              return { id: uuid(r['id']), label: text(r['label']) }
+            },
+          })
+          check(t)
+          active = null
+          grantMayExist = false
+          return result
+        },
+        true,
+      ),
     remove: (id, signal) =>
-      run(signal, async (t) => {
+      ceremony(signal, async (t) => {
         await authenticate({ kind: 'remove', credential: uuid(id) }, t)
         check(t)
         t.credentialWriteSent = true
@@ -272,23 +398,20 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
         check(t)
         grantMayExist = false
       }),
-    reauthenticate: (signal) => run(signal, (t) => authenticate({ kind: 'register' }, t)),
-    prove: async (value, signal) => {
-      if (signal.aborted) {
-        await cancelCeremony(value.id).catch(() => undefined)
-        throw new CredentialWriteNotDispatched('cancelled')
-      }
-      let owned = false
-      try {
-        return await run(signal, (t) => {
-          owned = true
-          return prove(value, t)
-        })
-      } catch (error) {
-        if (!owned) await cancelCeremony(value.id).catch(() => undefined)
-        throw error
-      }
-    },
+    reauthenticate: (signal) =>
+      ceremony(signal, async (t) => {
+        const expiresAt = await authenticate({ kind: 'register' }, t)
+        holdGrant('register', expiresAt)
+      }),
+    prove: (operationId, begin, signal) =>
+      ceremony(signal, async (t) => {
+        const value = await begin(t.controller.signal)
+        active = value.id
+        check(t)
+        const expiresAt = await prove(value, t)
+        holdGrant(uuid(operationId), expiresAt)
+        return expiresAt
+      }),
     cancel,
   }
 }

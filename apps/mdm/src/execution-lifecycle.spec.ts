@@ -19,11 +19,12 @@ import { parseFilter } from '@rss/api/mdm-filter'
 import type { DevicesUseCases } from './EndpointPicker'
 import { useDeviceNames } from './useDeviceNames'
 import { EnterpriseEditor } from './EnterpriseEditor'
+import { PlatformSso } from './PlatformSso'
 import { BindingEditor } from './BindingEditor'
 import { Policies } from './Policies'
 import { resultReturnPath } from './execution-context'
 import { Executions, policyReturnPath } from './Executions'
-import type { EnterpriseConfiguration } from '@rss/mdm-device-access'
+import type { EnterpriseChange, EnterpriseConfiguration } from '@rss/mdm-device-access'
 vi.mock('./useOperationAuthorization', () => ({
   useOperationAuthorization: () => ({
     status: 'authorized',
@@ -317,7 +318,7 @@ it.each<EnterpriseConfiguration>([
         .fn()
         .mockResolvedValueOnce({ id, revision: 1, configuration })
         .mockResolvedValue({ id, revision: 3, configuration: observed }),
-      changeEnterprise = vi.fn(async () => {
+      changeEnterprise = vi.fn(async (_input: EnterpriseChange) => {
         throw { cause: 'transport' }
       }),
       runtime = {
@@ -368,6 +369,38 @@ it.each<EnterpriseConfiguration>([
     expect(host.textContent).toContain('不证明原操作完成')
     expect(button('确认保存企业配置').disabled).toBe(true)
     expect(changeEnterprise).toHaveBeenCalledOnce()
+    const original = changeEnterprise.mock.calls[0]![0].operationId
+    expect(button('结束当前核对（不确认原操作）').disabled).toBe(false)
+    await act(async () => button('结束当前核对（不确认原操作）').click())
+    await act(async () =>
+      root.render(
+        h(
+          MemoryRouter,
+          null,
+          h(EnterpriseEditor, { key: 'reopened', runtime, locale: 'zh', id, onChanged() {} }),
+        ),
+      ),
+    )
+    expect(host.textContent).toContain(original)
+    expect(button('确认保存企业配置').disabled).toBe(true)
+    expect(changeEnterprise).toHaveBeenCalledOnce()
+    await act(async () => button('结束当前核对（不确认原操作）').click())
+    await act(async () =>
+      root.render(
+        h(
+          MemoryRouter,
+          null,
+          h(EnterpriseEditor, {
+            key: 'different-object',
+            runtime,
+            locale: 'zh',
+            id: null,
+            onChanged() {},
+          }),
+        ),
+      ),
+    )
+    expect(button('冻结并核对企业配置').disabled).toBe(false)
   },
 )
 function NavigationProbe() {
@@ -1648,4 +1681,18 @@ it('restarts malformed policy batch and member cursors independently for the ori
   await act(async () => button('返回成员首页').click())
   expect(members.mock.calls[1]).toEqual(['device-a', id, { limit: 100 }, expect.any(AbortSignal)])
   expect(batches).toHaveBeenCalledTimes(2)
+})
+
+it('associates the Platform SSO binding label with the status input', async () => {
+  const runtime = {
+    administration: () => ({
+      binding: 'platform-label',
+      deviceAccess: { platformSso: async () => null, platformStatus: async () => null },
+    }),
+  } as unknown as Runtime
+  await act(async () => root.render(h(PlatformSso, { runtime, locale: 'zh', device: 'device' })))
+  const label = [...host.querySelectorAll('label')].find(
+    (node) => node.textContent === '用户绑定 UUID（留空查看设备）',
+  )!
+  expect(label.control).toBe(host.querySelector('#mdm-platform-binding'))
 })

@@ -1,10 +1,11 @@
+import { canonicalEnterprise } from '@rss/device-access/model'
 import { useState } from 'react'
 import { Button, Form, Input, Modal, Select, Space, Switch } from 'antd'
 import type { EnterpriseChange, EnterpriseDetail } from '@rss/device-access/model'
 import { useDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { Catalog, Facts, PurposeProof } from '../../ui/management'
+import { Catalog, Facts, PurposeProof, UnresolvedOperations } from '../../ui/management'
 import { ReadState, WriteStatus } from '../../ui/common'
 export function Applications() {
   const r = useDa(),
@@ -19,6 +20,7 @@ export function Applications() {
   return (
     <>
       <h1>企业应用</h1>
+      <UnresolvedOperations prefix="enterprise/" />
       <Button
         onClick={() => {
           setCreating(true)
@@ -81,7 +83,8 @@ function EnterpriseEditor({
     [pending, setPending] = useState<EnterpriseChange | null>(null),
     [form] = Form.useForm<Values>(),
     kind = Form.useWatch('kind', form),
-    op = useMutation(`enterprise/${initial?.id ?? 'new'}`, { cas: true })
+    [draftId] = useState(() => crypto.randomUUID()),
+    op = useMutation(`enterprise/${initial?.id ?? `new/${draftId}`}`, { cas: true })
   const value =
     initial?.kind === 'relying_party'
       ? { ...initial.value, kind: initial.kind }
@@ -119,7 +122,7 @@ function EnterpriseEditor({
             subject: v.subject,
             username: v.username,
           }
-    const body = {
+    const body = canonicalEnterprise({
       ...(pending ?? {
         expectedRevision: known
           ? known.kind === 'windows_key'
@@ -129,7 +132,7 @@ function EnterpriseEditor({
         configuration,
       }),
       operationId,
-    }
+    })
     if (body.configuration.kind === 'relying_party')
       op.remember(
         {
@@ -160,7 +163,9 @@ function EnterpriseEditor({
     }
     const value = await op.run((operationId, signal) => {
       const body = draft(v, operationId)
-      return r.client.changeEnterprise(body, signal)
+      return r.security.authorized(operationId, signal, () =>
+        r.client.changeEnterprise(body, signal),
+      )
     })
     if (value) {
       setKnown(value)

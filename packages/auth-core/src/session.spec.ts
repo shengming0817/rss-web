@@ -402,3 +402,59 @@ it('restores and rotates a real session when the host has no navigation context'
   expect(port.logout).toHaveBeenCalledWith(tenant, 'b'.repeat(64), false)
   expect(owner.getSnapshot().status).toBe('anonymous')
 })
+
+it('confirms a purpose-related 401 through the sole session owner without replay or losing login', async () => {
+  const { owner, port } = fixture()
+  await owner.check(tenant)
+  const work = vi.fn(async () => {
+    throw '401'
+  })
+  await expect(owner.business(work, { confirmIdentityOnUnauthorized: true })).rejects.toMatchObject(
+    { identityConfirmed: true, original: '401' },
+  )
+  expect(owner.getSnapshot().status).toBe('authenticated')
+  expect(work).toHaveBeenCalledOnce()
+  expect(port.check).toHaveBeenCalledTimes(2)
+})
+it('clears a genuinely invalid or replaced login after a business 401', async () => {
+  const { owner, port } = fixture()
+  await owner.check(tenant)
+  vi.mocked(port.check).mockRejectedValueOnce('401')
+  await expect(
+    owner.business(
+      async () => {
+        throw '401'
+      },
+      { confirmIdentityOnUnauthorized: true },
+    ),
+  ).rejects.toBe('401')
+  expect(owner.getSnapshot().status).toBe('anonymous')
+  await owner.check(tenant)
+  vi.mocked(port.check).mockResolvedValueOnce({
+    ...envelope(),
+    session: { ...envelope().session, id: other },
+  })
+  await expect(
+    owner.business(
+      async () => {
+        throw '401'
+      },
+      { confirmIdentityOnUnauthorized: true },
+    ),
+  ).rejects.toBe('401')
+  expect(owner.getSnapshot().status).toBe('anonymous')
+})
+it('preserves coordinates without claiming identity confirmation when its check is unavailable', async () => {
+  const { owner, port } = fixture()
+  await owner.check(tenant)
+  vi.mocked(port.check).mockRejectedValueOnce('unavailable')
+  await expect(
+    owner.business(
+      async () => {
+        throw '401'
+      },
+      { confirmIdentityOnUnauthorized: true },
+    ),
+  ).rejects.toMatchObject({ identityConfirmed: false })
+  expect(owner.getSnapshot().status).toBe('authenticated')
+})

@@ -76,7 +76,6 @@ export function createDemoServer() {
             'readonly',
             'forbidden',
             'empty',
-            'offline',
             'conflict',
             'unknown',
             'unavailable',
@@ -113,6 +112,7 @@ export function createDemoServer() {
       if (!session)
         return fail(401, path.includes('/identity/') ? 'invalid_credential' : 'invalid_identity')
       if (scenario === 'expired') {
+        scenario = 'normal'
         sessions.delete(session.id)
         return fail(401, 'invalid_credential')
       }
@@ -142,6 +142,8 @@ export function createDemoServer() {
           sessionId: session.id,
           navigation: { manageAccounts: false, manageProviders: false },
         })
+      if (path === identity + '/webauthn/operation/cancel' && method === 'POST')
+        return ok({ cancelled: true })
       if (path === identity + '/webauthn/credentials' && method === 'GET') return ok([])
       if (scenario === 'forbidden') return fail(403, 'permission_denied')
       if (scenario === 'unavailable') return fail(503, 'service_unavailable')

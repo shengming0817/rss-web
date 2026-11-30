@@ -32,7 +32,7 @@ export function uuid(v: unknown): string {
     /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(s)
   )
     throw new Error('Invalid UUID')
-  return s
+  return s.toLowerCase()
 }
 export function list<V, T>(v: readonly V[], decode: (v: V) => T, max?: number): T[]
 export function list<T>(v: unknown, decode: (v: unknown) => T, max?: number): T[]

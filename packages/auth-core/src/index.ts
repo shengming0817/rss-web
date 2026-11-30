@@ -1,5 +1,5 @@
 export type * from './model'
-export { createSession, type SessionOwner } from './session'
+export { createSession, SessionRequestRejected, type SessionOwner } from './session'
 export { createFlows, type AuthenticationFlows } from './flows'
 export * from './administration'
 export * from './operation-authorization'

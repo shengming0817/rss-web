@@ -1,10 +1,11 @@
+import { canonicalConfiguration } from '@rss/device-access/model'
 import { useState } from 'react'
 import { Button, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Switch } from 'antd'
 import type { ConfigurationChange, Publication } from '@rss/device-access/model'
 import { useDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { Catalog, Facts, PurposeProof } from '../../ui/management'
+import { Catalog, Facts, PurposeProof, UnresolvedOperations } from '../../ui/management'
 import { ReadState, WriteStatus } from '../../ui/common'
 const columns = ['id', 'revision', 'version', 'target', 'enabled', 'managedFields', 'configuration']
 export function Configurations() {
@@ -16,6 +17,7 @@ export function Configurations() {
   return (
     <>
       <h1>登录配置</h1>
+      <UnresolvedOperations prefix="configuration/" />
       <Button
         onClick={() => {
           setId(null)
@@ -86,7 +88,8 @@ function ConfigurationEditor({
     [recovered, setRecovered] = useState<Publication>(),
     [pending, setPending] = useState<ConfigurationChange | null>(null),
     [form] = Form.useForm<Values>(),
-    op = useMutation(`configuration/${initial?.id ?? 'new'}`, { cas: true })
+    [draftId] = useState(() => crypto.randomUUID()),
+    op = useMutation(`configuration/${initial?.id ?? `new/${draftId}`}`, { cas: true })
   const target = Form.useWatch('target', form),
     windows = Form.useWatch('windows', form),
     mac = Form.useWatch('mac', form),
@@ -105,46 +108,48 @@ function ConfigurationEditor({
   const reviewId = known?.id ?? pending?.publication.id ?? '',
     latest = useRead((signal) => r.client.configuration(reviewId, signal), reviewId, false)
   function draft(v: Values, operationId: string) {
-    const body = pending
-      ? { ...pending, operationId }
-      : {
-          operationId,
-          expectedRevision: known?.revision ?? 0,
-          publication: {
-            id: v.id,
-            revision: (known?.revision ?? 0) + 1,
-            version: crypto.randomUUID(),
-            enabled: v.enabled,
-            target:
-              v.target === 'device'
-                ? { kind: 'device' as const, device: v.device }
-                : { kind: 'tenant_default' as const },
-            managedFields: (['mac', 'windows'] as const).filter((field) =>
-              v.managedFields.includes(field),
-            ),
-            configuration: {
-              enabled: v.loginEnabled,
-              selfEnrollment: v.selfEnrollment,
-              role: v.role === 'preserve' ? null : v.role,
-              windows:
-                v.windows === 'rss_factor'
-                  ? { kind: 'rss_factor' as const, accounts: v.accounts }
-                  : { kind: v.windows },
-              mac: v.mac
-                ? {
-                    authentication: v.authentication,
-                    passwordProvider: v.authentication === 'password' ? v.passwordProvider : null,
-                    login: v.login,
-                    unlock: v.unlock,
-                    filevault: v.filevault,
-                    offlineGraceSeconds: v.offlineGraceSeconds ?? null,
-                    registrationGraceSeconds: v.registrationGraceSeconds ?? null,
-                    maintenanceAccounts: v.maintenanceAccounts,
-                  }
-                : null,
+    const body = canonicalConfiguration(
+      pending
+        ? { ...pending, operationId }
+        : {
+            operationId,
+            expectedRevision: known?.revision ?? 0,
+            publication: {
+              id: v.id,
+              revision: (known?.revision ?? 0) + 1,
+              version: crypto.randomUUID(),
+              enabled: v.enabled,
+              target:
+                v.target === 'device'
+                  ? { kind: 'device' as const, device: v.device }
+                  : { kind: 'tenant_default' as const },
+              managedFields: (['mac', 'windows'] as const).filter((field) =>
+                v.managedFields.includes(field),
+              ),
+              configuration: {
+                enabled: v.loginEnabled,
+                selfEnrollment: v.selfEnrollment,
+                role: v.role === 'preserve' ? null : v.role,
+                windows:
+                  v.windows === 'rss_factor'
+                    ? { kind: 'rss_factor' as const, accounts: v.accounts }
+                    : { kind: v.windows },
+                mac: v.mac
+                  ? {
+                      authentication: v.authentication,
+                      passwordProvider: v.authentication === 'password' ? v.passwordProvider : null,
+                      login: v.login,
+                      unlock: v.unlock,
+                      filevault: v.filevault,
+                      offlineGraceSeconds: v.offlineGraceSeconds ?? null,
+                      registrationGraceSeconds: v.registrationGraceSeconds ?? null,
+                      maintenanceAccounts: v.maintenanceAccounts,
+                    }
+                  : null,
+              },
             },
           },
-        }
+    )
     op.remember(
       {
         kind: 'publication',
@@ -172,8 +177,10 @@ function ConfigurationEditor({
     }
     const value = await op.run(async (id, signal) => {
       const body = draft(v, id)
-      if (!op.state.prepared) await r.security.cancel()
-      return r.client.publish(body, signal)
+      const publish = () => r.client.publish(body, signal)
+      return op.state.prepared
+        ? r.security.authorized(id, signal, publish)
+        : r.security.ordinary(signal, publish)
     })
     if (value) {
       setKnown(value)

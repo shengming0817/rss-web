@@ -3,9 +3,12 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { decodeMdmError } from '@rss/api/mdm'
 import { createSession, type AuthPort } from '@rss/auth-core'
-import { CapabilityUnavailable, CredentialWriteNotDispatched } from '@rss/device-access/model'
+import type { Challenge } from '@rss/device-access/client'
+import { CapabilityUnavailable, WriteNotDispatched } from '@rss/device-access/model'
 import { DaContext, type DaRuntime } from '../context'
 import { Presentation } from '@rss/core'
+import { MemoryRouter } from 'react-router-dom'
+import { Computers } from '../features/computers/Computers'
 import { BindingPanel } from '../features/computers/Bindings'
 import { RecoveryPanel } from '../features/computers/Recovery'
 import { PurposeProof } from '../ui/management'
@@ -17,6 +20,23 @@ const id = '11111111-1111-4111-8111-111111111111'
 let host: HTMLDivElement, root: Root, runtime: DaRuntime
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const computedStyle = window.getComputedStyle.bind(window)
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => computedStyle(element))
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  )
   const port = {
     check: vi.fn(async () => ({
       session: { id, issuedAt: 1, idleExpiresAt: 9999999999, absoluteExpiresAt: 9999999999 },
@@ -222,8 +242,8 @@ it('presents closed errors and distinguishes unknown delivery from a ceremony no
   ] as const)
     expect(errorMessage(decodeMdmError(status, { code }))).toContain(message)
   for (const reason of ['cancelled', 'unsupported', 'busy'] as const)
-    expect(errorMessage(new CredentialWriteNotDispatched(reason))).not.toBe('')
-  expect(uncertain(new CredentialWriteNotDispatched('cancelled'))).toBe(false)
+    expect(errorMessage(new WriteNotDispatched(reason))).not.toBe('')
+  expect(uncertain(new WriteNotDispatched('cancelled'))).toBe(false)
   expect(uncertain({ cause: 'wire', status: 503 })).toBe(true)
   expect(needsProof(decodeMdmError(403, { code: 'reauthentication_failed' }))).toBe(true)
   expect(errorMessage(new DOMException('', 'NotAllowedError'))).toContain('认证已取消')
@@ -269,9 +289,19 @@ it('retains exact receipt coordinates without retaining a request body or secret
 
 it('cancels a successful purpose grant on page hiding and cancels a late challenge before proof', async () => {
   const cancel = vi.fn(async () => {}),
-    prove = vi.fn(async (_challenge: unknown, _signal: AbortSignal) => {})
+    prove = vi.fn(
+      async (
+        _id: string,
+        begin: (signal: AbortSignal) => Promise<Challenge>,
+        signal: AbortSignal,
+      ) => {
+        await begin(signal)
+        if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
+        return 9999999999
+      },
+    )
   runtime.security = { cancel, prove } as unknown as DaRuntime['security']
-  let late = deferred<Parameters<DaRuntime['security']['prove']>[0]>()
+  let late = deferred<Challenge>()
   const begin = vi.fn(() => late.promise)
   function Probe() {
     const mutation = {
@@ -297,7 +327,7 @@ it('cancels a successful purpose grant on page hiding and cancels a late challen
     late.resolve(challenge)
   })
   expect(prove).toHaveBeenCalledOnce()
-  const owner = prove.mock.calls[0]?.[1]
+  const owner = prove.mock.calls[0]?.[2]
   await act(async () => hidden())
   expect(cancel).toHaveBeenCalledWith(owner)
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -309,7 +339,7 @@ it('cancels a successful purpose grant on page hiding and cancels a late challen
   await act(async () => {
     late.resolve(challenge)
   })
-  const lateOwner = prove.mock.calls[1]?.[1]
+  const lateOwner = prove.mock.calls[1]?.[2]
   expect(lateOwner?.aborted).toBe(true)
   expect(host.textContent).not.toContain('用途认证完成')
 })
@@ -583,11 +613,11 @@ it('stages purpose-bound writes without sending them, expires proof on hiding an
     await op.run(work)
   })
   expect(work).not.toHaveBeenCalled()
-  await act(async () => op.proved())
+  await act(async () => op.proved(Math.floor(Date.now() / 1000) + 60))
   expect(op.locked).toBe(false)
   await act(async () => op.expireProof())
   expect(op.locked).toBe(true)
-  await act(async () => op.proved())
+  await act(async () => op.proved(Math.floor(Date.now() / 1000) + 60))
   await act(async () => {
     await op.run(work)
   })
@@ -598,4 +628,167 @@ it('stages purpose-bound writes without sending them, expires proof on hiding an
   await act(async () => op.discard())
   expect(op.state.id).toBe('')
   expect(op.locked).toBe(false)
+})
+
+it('keeps unknown creation scoped to its resource and refuses the same object through another draft', async () => {
+  let op!: ReturnType<typeof useMutation>
+  function Probe({ scope }: { scope: string }) {
+    op = useMutation(scope)
+    return null
+  }
+  await render(h(Probe, { scope: 'configuration/new/first' }))
+  await act(async () => {
+    await op.run(async () => {
+      op.remember(
+        { kind: 'publication', object: id, version: id, revision: 1 },
+        `configuration/${id}`,
+      )
+      throw { cause: 'transport' }
+    })
+  })
+  const original = op.state.id
+  await render(h(Probe, { scope: 'configuration/new/second' }))
+  const dispatched = vi.fn(async () => true)
+  await act(async () => {
+    await op.run(async () => {
+      op.remember(
+        { kind: 'publication', object: id, version: id, revision: 1 },
+        `configuration/${id}`,
+      )
+      return dispatched()
+    })
+  })
+  expect(dispatched).not.toHaveBeenCalled()
+  expect(op.state.state).toBe('idle')
+  const other = 'abcdefab-abcd-4abc-8abc-abcdefabcdef'
+  await act(async () => {
+    await op.run(async () => {
+      op.remember(
+        { kind: 'publication', object: other, version: id, revision: 1 },
+        `configuration/${other}`,
+      )
+      return dispatched()
+    })
+  })
+  expect(dispatched).toHaveBeenCalledOnce()
+  await render(h(Probe, { scope: `configuration/${id}` }))
+  expect(op.state.id).toBe(original)
+  expect(op.state.state).toBe('unknown')
+})
+it('expires a prepared operation before dispatch without dropping its original coordinates', async () => {
+  let op!: ReturnType<typeof useMutation>
+  function Probe() {
+    op = useMutation('expiry')
+    return null
+  }
+  await render(h(Probe))
+  await act(async () => op.prepare(() => op.remember({ kind: 'binding', object: id, revision: 1 })))
+  const original = op.state.id
+  await act(async () => op.proved(Math.floor(Date.now() / 1000) - 1))
+  const work = vi.fn(async () => true)
+  await act(async () => {
+    await op.run(work)
+  })
+  expect(work).not.toHaveBeenCalled()
+  expect(op.state.id).toBe(original)
+  expect(op.state.receipt).toMatchObject({ object: id })
+  expect(op.state.proof).toBe(true)
+})
+it('opens an exact material without directory permission and recovers a lost disclosure with original proof', async () => {
+  const material = 'abcdefab-abcd-4abc-8abc-abcdefabcdef',
+    expiresAt = Math.floor(Date.now() / 1000) + 60,
+    reveal = vi
+      .fn()
+      .mockRejectedValueOnce({ cause: 'transport' })
+      .mockResolvedValue({ material: { id: material, version: 1 }, secret: 'recovered-once' })
+  runtime.client = {
+    materials: vi.fn(async () => {
+      throw decodeMdmError(403, { code: 'permission_denied' })
+    }),
+    materialChallenge: vi.fn(async () => ({ id, options: {}, expiresAt })),
+    reveal,
+  } as unknown as DaRuntime['client']
+  runtime.security = {
+    cancel: vi.fn(async () => {}),
+    prove: vi.fn(async (_id, begin, signal) => {
+      await begin(signal)
+      return expiresAt
+    }),
+    authorized: vi.fn(async (_id, _signal, work) => work()),
+  } as unknown as DaRuntime['security']
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+  await render(h(RecoveryPanel, { device: id }))
+  const input = host.querySelector<HTMLInputElement>('#da-material-id')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      material.toUpperCase(),
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const click = async (text: string) => {
+    await act(async () =>
+      [...document.querySelectorAll('button')].find((node) => node.textContent === text)!.click(),
+    )
+  }
+  await click('打开精确材料披露')
+  await click('明确披露 RSS Login 材料')
+  await click('验证此操作用途')
+  await click('明确披露 RSS Login 材料')
+  const original = [...runtime.writes.values()].find((entry) => entry.state === 'unknown')!.id
+  await click('使用原操作与原用途证明恢复披露')
+  expect(reveal).toHaveBeenCalledTimes(2)
+  for (const call of reveal.mock.calls)
+    expect(call.slice(0, 4)).toEqual([id, material, 1, original])
+  expect(document.body.textContent).toContain('recovered-once')
+  await render(h('div'))
+  expect(document.body.textContent).not.toContain('recovered-once')
+})
+
+it('labels the device locator and freezes the original public CSR across explicit grant retries', async () => {
+  const grant = vi
+    .fn()
+    .mockRejectedValueOnce({ cause: 'transport' })
+    .mockResolvedValue({ operationId: id })
+  runtime.client = { grant } as unknown as DaRuntime['client']
+  await render(h(MemoryRouter, null, h(Computers)))
+  const label = [...host.querySelectorAll('label')].find(
+    (label) => label.textContent === 'DA 设备 UUID',
+  )!
+  expect(label.control).toBe(host.querySelector('#da-device-locator'))
+  async function input(selector: string, value: string) {
+    await act(async () => {
+      const node = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+      const prototype =
+        node instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(node, value)
+      node.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  const click = async (text: string) => {
+    await act(async () =>
+      [...host.querySelectorAll('button')].find((node) => node.textContent === text)!.click(),
+    )
+  }
+  await input('#da-registration-csr', 'b3JpZ2luYWwtcHVibGljLWNzcg==')
+  await input('#da-registration-secret', 'initial-secret')
+  await click('明确签发授权')
+  expect(host.querySelector<HTMLTextAreaElement>('#da-registration-csr')!.disabled).toBe(true)
+  expect(host.querySelector<HTMLInputElement>('#da-registration-secret')!.value).toBe('')
+  await input('#da-registration-secret', 'reentered-secret')
+  await click('使用原编号和原输入明确重试授权')
+  expect(grant).toHaveBeenCalledTimes(2)
+  expect(grant.mock.calls[1]![0]).toMatchObject({
+    csr: grant.mock.calls[0]![0].csr,
+    operationId: grant.mock.calls[0]![0].operationId,
+    secret: 'reentered-secret',
+  })
 })

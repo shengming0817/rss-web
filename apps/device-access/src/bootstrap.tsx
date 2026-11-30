@@ -44,8 +44,16 @@ export function createDeviceAccess(
       const base = { session, tenant, writes, flows }
       return {
         ...base,
-        client: createManagementClient(bindSession(createDeviceAccessTransport(), session), tenant),
-        security: createSecurityClient(bindSession(identity, session), tenant),
+        client: createManagementClient(
+          bindSession(createDeviceAccessTransport(), session, {
+            confirmIdentityOnUnauthorized: true,
+          }),
+          tenant,
+        ),
+        security: createSecurityClient(
+          bindSession(identity, session, { confirmIdentityOnUnauthorized: true }),
+          tenant,
+        ),
       }
     }, [scope])
     useEffect(

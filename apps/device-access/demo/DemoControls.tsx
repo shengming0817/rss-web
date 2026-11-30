@@ -7,7 +7,6 @@ const options = [
   ['readonly', '只读'],
   ['forbidden', '无权限'],
   ['empty', '空目录'],
-  ['offline', '离线'],
   ['conflict', '版本冲突'],
   ['unknown', '响应未知'],
   ['unavailable', '服务故障'],

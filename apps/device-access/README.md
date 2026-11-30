@@ -31,7 +31,7 @@ pnpm build:device-access
 
 生产以正式 DA 设备 UUID 定位，读取组件/健康、配置诊断、报告历史及 PSSO 注册状态，管理绑定、因子重置、解绑、注册授权与撤销。配置支持租户默认和单设备覆盖，禁用设备覆盖会阻止默认配置回退；支持版本、CAS 发布、原回执和签名导出。企业 RP 与账户映射消费真实写接口；账户映射在独立宿主没有原回执入口，未知结果保持未知。
 
-恢复披露使用设备、材料版本及用途绑定验证，最多显示 30 秒；隐藏、关闭、权限或身份改变即清除。凭据授权及 Verify/Rotate 保留绑定代际和策略版本。设备自报与独立验证分别展示，服务端受理不能证明设备效果。
+恢复材料支持独立输入精确 UUID 和版本，不依赖目录读取权限。披露使用设备、材料版本及用途绑定验证，最多显示 30 秒；隐藏、关闭、权限或身份改变即清除。响应丢失时只在原用途证明有效期间使用原编号恢复；失效后保留原结果未知。凭据授权及 Verify/Rotate 保留绑定代际和策略版本。设备自报与独立验证分别展示，服务端受理不能证明设备效果。
 
 当前后端没有独立设备总目录、Scope/组编排、资产归属、设备 Passkey 目录或通用审计查询。设备定位不转换 MDM/Agent ID。PSSO 管理配置与注册状态消费当前接口。MDM 未登录原生 Web SSO 的后端准入前置缺口由 [#3431](https://dev.azure.com/shengming0923/rss/_workitems/edit/3431) 跟踪；当前不提供该登录入口，真实系统效果由 P9 验收。
 
@@ -61,3 +61,7 @@ pnpm generate:contracts
 固定 DA 的 Web 验收使用 `DEVICE_ACCESS_CANDIDATE=/absolute/da-candidate pnpm test:device-access:browser`。runner 使用候选安装器、隔离的 PostgreSQL、真实 Chromium 和 Keycloak。清理失败时，可用 `pnpm test:device-access:browser --cleanup <输出的临时目录>` 重新确认清理。
 
 上游参考：React v19.2.0 `packages/use-sync-external-store/src/useSyncExternalStoreShimClient.js`、Ant Design 6.0.0 `components/modal/Modal.tsx`；W3C WebAuthn Level 3（2026-08-25）§5.1.8–§5.1.10。不复制认证器密码学。
+
+用途 Cookie 由同源 Web Locks 独占协调，覆盖标签页和页面重载。用途验证保留服务端正式期限，发送前再次核对操作号与期限；普通配置发布先在同一锁内清理实际 Cookie。清理失败属于尚未发送，可以明确重试。需要 Web Locks 与 WebAuthn JSON 能力的操作在浏览器缺失能力时停止发送。业务 401 由现有会话 owner 查询 Identity；同一登录仍有效时保留原操作，真实会话失效时退出。UUID 字段统一规范化，RP ID、回调与其他自由文本保留原文。未知创建按精确对象锁定，并在未决操作列表保留回执坐标，其他对象可继续使用。
+
+参考：[W3C Web Locks](https://www.w3.org/TR/web-locks/) 的同源排他锁与文档退出释放语义；[RFC 9562 §4](https://www.rfc-editor.org/rfc/rfc9562.html#section-4) 的 UUID 文本格式。

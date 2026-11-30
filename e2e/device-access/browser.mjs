@@ -349,8 +349,9 @@ async function verifyDirectory401() {
     await page.goBack()
     await overview(page)
     await readWith('invalid_identity')
-    await page.getByLabel('账号', { exact: true }).waitFor()
-    checks.push('directory-401-notice-matches-session-state')
+    await page.getByRole('alert').filter({ hasText: '登录仍有效' }).waitFor()
+    await button(page, '退出').waitFor()
+    checks.push('directory-401-confirms-live-identity-without-replay')
   } finally {
     await context.close()
   }
@@ -476,26 +477,115 @@ async function managementJourney(page) {
       ordinarySent = true
   }
   page.on('request', observe)
-  const ordinary = response(
+  await nextDialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  // The handler's definite pre-dispatch rejection is the observable barrier.
+  await nextDialog.getByRole('status').filter({ hasText: '另一个认证任务' }).waitFor()
+  require(!ordinarySent, 'ordinary write raced purpose Cookie cancellation')
+  const cancelled = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === identity + '/webauthn/operation/cancel',
+  )
+  releaseCancel.resolve()
+  await cancelled
+  await page.waitForFunction(
+    async () =>
+      !(await navigator.locks.query()).held.some(
+        (lock) => lock.name === 'rss.identity.operation-cookie',
+      ),
+  )
+  await page.route(
+    '**/webauthn/operation/cancel',
+    (route) => route.fulfill({ status: 503, json: { code: 'unavailable' } }),
+    { times: 1 },
+  )
+  await response(
+    page,
+    'POST',
+    identity + '/webauthn/operation/cancel',
+    () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+    503,
+  )
+  await nextDialog.getByRole('status').filter({ hasText: 'idle' }).waitFor()
+  require(!ordinarySent, 'ordinary publication dispatched after failed cleanup')
+  require((await nextDialog.getByRole('button', { name: '查询原操作', exact: true }).count()) ===
+    0, 'unsent publication was recorded as unknown')
+  await response(
     page,
     'POST',
     write,
     () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
     200,
   )
-  await page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)),
-      ),
-  )
-  require(!ordinarySent, 'ordinary write raced purpose Cookie cancellation')
-  releaseCancel.resolve()
-  await ordinary
   page.off('request', observe)
   await page.keyboard.press('Escape')
   await nextDialog.waitFor({ state: 'hidden' })
   checks.push('confirmed-purpose-cookie-retirement-before-next-ordinary-publication')
+  phase = 'shared-purpose-cookie-reload-and-two-tabs'
+  await row.getByRole('button', { name: '读取详情', exact: true }).click()
+  const orphan = page.getByRole('dialog', { name: '登录配置', exact: true })
+  await orphan.getByLabel('windows', { exact: true }).check()
+  await orphan.getByRole('button', { name: '明确发布', exact: true }).click()
+  await orphan.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+  await orphan.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+  const hasCookie = async () =>
+    (await page.context().cookies(origin)).some(
+      (cookie) => cookie.name === '__Host-identity-operation',
+    )
+  require(await hasCookie(), 'real purpose finish did not set operation cookie')
+  // Deliberately lose page-exit cleanup; the next client must handle the real orphan cookie.
+  await page.route('**/webauthn/operation/cancel', (route) => route.abort('failed'))
+  await page.reload()
+  await row.getByRole('button', { name: '读取详情', exact: true }).waitFor()
+  await page.unroute('**/webauthn/operation/cancel')
+  require(await hasCookie(), 'reload fixture did not retain the orphan cookie')
+  await row.getByRole('button', { name: '读取详情', exact: true }).click()
+  const fresh = page.getByRole('dialog', { name: '登录配置', exact: true })
+  const sibling = await page.context().newPage()
+  try {
+    await sibling.goto(origin + tenantPath + '/configurations')
+    await sibling.evaluate(
+      () =>
+        new Promise((ready) => {
+          void navigator.locks.request('rss.identity.operation-cookie', async () => {
+            await new Promise((release) => {
+              globalThis.releaseFixtureCookie = release
+              ready()
+            })
+          })
+        }),
+    )
+    let sent = false
+    const observe = (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === write) sent = true
+    }
+    page.on('request', observe)
+    await fresh.getByRole('button', { name: '明确发布', exact: true }).click()
+    await fresh.getByRole('status').filter({ hasText: '另一个认证任务' }).waitFor()
+    require(!sent &&
+      (await hasCookie()), 'another tab lease was bypassed or its cookie was cleared')
+    await sibling.evaluate(() => globalThis.releaseFixtureCookie())
+    await page.waitForFunction(
+      async () =>
+        !(await navigator.locks.query()).held.some(
+          (lock) => lock.name === 'rss.identity.operation-cookie',
+        ),
+    )
+    await response(
+      page,
+      'POST',
+      write,
+      () => fresh.getByRole('button', { name: '明确发布', exact: true }).click(),
+      200,
+    )
+    require(!(await hasCookie()), 'fresh client failed to retire orphan cookie before ordinary publish')
+    page.off('request', observe)
+    checks.push('two-tabs-coordinate-cookie-and-reloaded-client-cleans-real-orphan')
+  } finally {
+    await sibling.close()
+  }
+  await page.keyboard.press('Escape')
+  await fresh.waitFor({ state: 'hidden' })
 }
 
 async function localJourney() {

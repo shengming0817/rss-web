@@ -19,10 +19,40 @@ const columns = [
 ]
 export function RecoveryPanel({ device }: { device: string }) {
   const r = useDa(),
-    [selected, setSelected] = useState<{ id: string; version: number } | null>(null)
+    [selected, setSelected] = useState<{ id: string; version: number } | null>(null),
+    [materialId, setMaterialId] = useState(''),
+    [materialVersion, setMaterialVersion] = useState(1)
   return (
     <>
       <h2>恢复材料</h2>
+      <Form
+        layout="inline"
+        onFinish={() => setSelected({ id: materialId.toLowerCase(), version: materialVersion })}
+      >
+        <Form.Item label="精确材料 UUID" htmlFor="da-material-id">
+          <Input
+            id="da-material-id"
+            value={materialId}
+            onChange={(e) => setMaterialId(e.target.value)}
+          />
+        </Form.Item>
+        <Form.Item label="精确材料版本" htmlFor="da-material-version">
+          <InputNumber
+            id="da-material-version"
+            min={1}
+            precision={0}
+            value={materialVersion}
+            onChange={(v) => setMaterialVersion(v ?? 1)}
+          />
+        </Form.Item>
+        <Button
+          htmlType="submit"
+          disabled={!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(materialId)}
+        >
+          打开精确材料披露
+        </Button>
+      </Form>
+      <p>已知材料 UUID 和版本可直接披露；材料目录需要独立的资产读取权限。</p>
       <Catalog
         label="恢复材料目录"
         required={['id', 'version']}
@@ -68,7 +98,6 @@ function Disclosure({
       setSecret('')
       clearTimeout(timer.current)
       op.cancel()
-      void r.security.cancel().catch(() => undefined)
     }
     const hidden = () => {
       if (document.hidden) {
@@ -82,33 +111,38 @@ function Disclosure({
       epoch.current++
       clearTimeout(timer.current)
       op.cancel()
-      void r.security.cancel().catch(() => undefined)
       document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('pagehide', clear)
     }
   }, [r, identity])
-  async function reveal() {
+  async function reveal(recover = false) {
     if (document.hidden) return
     setSecret('')
-    if (!op.state.prepared) {
+    if (!recover && !op.state.prepared) {
       op.prepare(() => {})
       return
     }
     const version = epoch.current
-    const value = await op.run((id, signal) =>
-      r.client.reveal(device, material.id, material.version, id, signal),
-    )
+    const work = (id: string, signal: AbortSignal) =>
+      r.security.authorized(id, signal, () =>
+        r.client.reveal(device, material.id, material.version, id, signal),
+      )
+    const value = recover ? await op.query(work, () => true) : await op.run(work)
     if (value) await r.security.cancel().catch(() => undefined)
     if (
       value &&
       version === epoch.current &&
       identity === identityKey(r.session) &&
+      Date.now() / 1000 < (op.state.proofExpiresAt ?? 0) &&
       !document.hidden
     ) {
       setMetadata(value.material)
       setSecret(value.secret)
       clearTimeout(timer.current)
-      timer.current = setTimeout(() => setSecret(''), 30000)
+      timer.current = setTimeout(
+        () => setSecret(''),
+        Math.max(0, Math.min(30000, (op.state.proofExpiresAt ?? 0) * 1000 - Date.now())),
+      )
     }
   }
   return (
@@ -130,6 +164,19 @@ function Disclosure({
         明确披露 RSS Login 材料
       </Button>
       <WriteStatus state={op.state} />
+      {op.state.state === 'unknown' && (
+        <>
+          <Button
+            disabled={!op.state.proofExpiresAt || op.state.proofExpiresAt <= Date.now() / 1000}
+            onClick={() => void reveal(true)}
+          >
+            使用原操作与原用途证明恢复披露
+          </Button>
+          <p>
+            仅可在原用途证明有效期间找回原明文；证明失效或取消后，原披露无法恢复。关闭面板保留原结果未知。
+          </p>
+        </>
+      )}
       {secret && (
         <div role="status">
           <code>{secret}</code>
@@ -313,7 +360,7 @@ function CredentialRotation({ device }: { device: string }) {
   return (
     <section>
       <h2>凭据授权与轮换</h2>
-      <Form layout="inline" onFinish={() => setSelected(bindingDraft)}>
+      <Form layout="inline" onFinish={() => setSelected(bindingDraft.toLowerCase())}>
         <Form.Item label="当前绑定 UUID" htmlFor="da-credential-binding">
           <Input
             id="da-credential-binding"
@@ -439,7 +486,7 @@ function CredentialRotation({ device }: { device: string }) {
           )}
         </>
       )}
-      <Form layout="inline" onFinish={() => setReadId(original)}>
+      <Form layout="inline" onFinish={() => setReadId(original.toLowerCase())}>
         <Form.Item label="原凭据操作 UUID" htmlFor="da-credential-original">
           <Input
             id="da-credential-original"
@@ -451,7 +498,7 @@ function CredentialRotation({ device }: { device: string }) {
       </Form>
       <ReadState {...originalRun} />
       <Facts value={originalRun.data} />
-      <Form layout="inline" onFinish={() => setPolicyRead(versionDraft)}>
+      <Form layout="inline" onFinish={() => setPolicyRead(versionDraft.toLowerCase())}>
         <Form.Item label="已有凭据授权版本 UUID" htmlFor="da-existing-credential-version">
           <Input
             id="da-existing-credential-version"

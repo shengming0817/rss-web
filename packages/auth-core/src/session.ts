@@ -1,5 +1,15 @@
 import type { AuthPort, SessionEnvelope, SessionState, StepUpOperation } from './model'
 
+/** A rejected business request while the server confirms the same login still exists. */
+export class SessionRequestRejected extends Error {
+  constructor(
+    readonly original: unknown,
+    readonly identityConfirmed = true,
+  ) {
+    super('session_request_rejected')
+  }
+}
+
 /** One authority owner. Controls exclude business requests; neither path replays writes. */
 export function createSession(
   port: AuthPort,
@@ -226,6 +236,7 @@ export function createSession(
   }
   async function business<T>(
     work: (credentials: { tenant: string; csrf: string }) => Promise<T>,
+    options: { confirmIdentityOnUnauthorized?: boolean } = {},
   ): Promise<T> {
     const bound = scope(),
       boundPage = page,
@@ -247,7 +258,36 @@ export function createSession(
       return result
     } catch (error) {
       if (page !== boundPage) throw new Error('Stale response')
-      if (port.classify(error) === 'unauthenticated') failure(error, expected)
+      if (port.classify(error) === 'unauthenticated') {
+        if (options.confirmIdentityOnUnauthorized) {
+          try {
+            const value = await port.check(credentials().tenant)
+            assertLive(expected)
+            if (page !== boundPage || scope() !== bound) throw new Error('Stale response')
+            if (
+              value.session.id === state.session?.id &&
+              value.identity.principalId === state.identity?.principalId
+            ) {
+              csrf = value.csrfToken
+              publish({
+                session: Object.freeze({ ...value.session }),
+                identity: Object.freeze({ ...value.identity }),
+              })
+              expire()
+              if (scope() !== bound) throw error
+              throw new SessionRequestRejected(error)
+            }
+            clear('anonymous', true)
+          } catch (checkError) {
+            if (checkError instanceof SessionRequestRejected) throw checkError
+            if (expected === generation && page === boundPage) {
+              if (port.classify(checkError) === 'unauthenticated') failure(checkError, expected)
+              else if (scope() === bound) throw new SessionRequestRejected(error, false)
+            }
+            throw checkError
+          }
+        } else failure(error, expected)
+      }
       throw error
     } finally {
       leases.delete(lease)

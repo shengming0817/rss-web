@@ -10,7 +10,7 @@ export type ReceiptCoordinates =
       bindingGeneration: number
       action: 'verify' | 'rotate'
     }
-  | { kind: 'grant'; object: string; expiresInSeconds: number }
+  | { kind: 'grant'; object: string; expiresInSeconds: number; csr: string }
   | { kind: 'publication'; object: string; version: string; revision: number }
   | { kind: 'application'; object: string; revision: number }
   | { kind: 'enterprise'; object: string; revision: number }
@@ -26,6 +26,7 @@ export interface WriteState {
   id: string
   state: 'idle' | 'busy' | 'unknown' | 'accepted'
   message: string
+  proofExpiresAt?: number | undefined
   proof: boolean
   prepared?: boolean
   review: boolean

@@ -294,3 +294,123 @@ it('forwards macOS parameters and rejects a malformed template response without 
     signal,
   })
 })
+it('normalizes UUID request and receipt coordinates without changing freeform RP identifiers', async () => {
+  const lower = 'abcdefab-abcd-4abc-8abc-abcdefabcdef',
+    upper = lower.toUpperCase()
+  const change = {
+    ...publication,
+    operationId: upper,
+    publication: {
+      ...publication.publication,
+      id: upper,
+      version: upper,
+      target: { kind: 'device' as const, device: upper },
+    },
+  }
+  const expected = {
+    ...change.publication,
+    id: lower,
+    version: lower,
+    target: { kind: 'device', device: lower },
+  }
+  const f = fixture(expected)
+  expect(await f.client.publish(change, signal)).toEqual(expected)
+  expect(f.request.mock.calls[0]?.[0].body).toMatchObject({
+    operationId: lower,
+    publication: expected,
+  })
+  expect(await f.client.configurationOperation(upper, signal)).toEqual(expected)
+  expect(f.request.mock.calls[1]?.[0].pathParams?.['id']).toBe(lower)
+  const record = {
+    kind: 'relying_party',
+    value: {
+      id: upper,
+      revision: 1,
+      enabled: false,
+      callback: 'https://app.example.test/Case',
+      capabilities: [],
+      targetFingerprint: 'a'.repeat(64),
+    },
+  }
+  expect(
+    await fixture(record).client.changeEnterprise(
+      {
+        ...enterprise,
+        configuration: {
+          ...enterprise.configuration,
+          kind: 'relying_party',
+          id: upper,
+          enabled: false,
+          callback: record.value.callback,
+          capabilities: [],
+        },
+      },
+      signal,
+    ),
+  ).toMatchObject({ id: 'rp:' + upper })
+})
+it('refuses enterprise replies with valid shape for another requested RP or subject', async () => {
+  const rp = {
+    kind: 'relying_party',
+    value: {
+      id: 'wrong',
+      revision: 1,
+      enabled: false,
+      callback: 'https://app.example.test/callback',
+      capabilities: ['native_key'],
+      targetFingerprint: 'a'.repeat(64),
+    },
+  }
+  await expect(fixture(rp).client.changeEnterprise(enterprise, signal)).rejects.toThrow(
+    'Mismatched',
+  )
+  const body: EnterpriseChange = {
+    operationId: id,
+    expectedRevision: 0,
+    configuration: {
+      kind: 'subject',
+      enabled: true,
+      provider: id,
+      person: { instance: id, principal: id },
+      subject: 'SubjectCase',
+      username: 'UserCase',
+    },
+  }
+  const value = {
+    enabled: true,
+    provider: id,
+    subject: 'SubjectCase',
+    username: 'UserCase',
+    revision: 1,
+    person: { instance: device, principal: id },
+  }
+  await expect(
+    fixture({ kind: 'subject', value }).client.changeEnterprise(body, signal),
+  ).rejects.toThrow('Mismatched')
+  value.person = { instance: id, principal: device }
+  await expect(
+    fixture({ kind: 'subject', value }).client.changeEnterprise(body, signal),
+  ).rejects.toThrow('Mismatched')
+})
+
+it('rejects Platform SSO facts for another device or requested binding', async () => {
+  const value = {
+    device,
+    binding: id,
+    bindingGeneration: 1,
+    deployment: 'unobserved',
+    deviceRegistration: 'unobserved',
+    evidence: [],
+    installation: id,
+    login: 'incomplete',
+    passwordExchange: null,
+    userRegistration: 'unobserved',
+  }
+  expect(await fixture(value).client.platformStatus(device, id, signal)).toEqual(value)
+  await expect(
+    fixture({ ...value, device: id }).client.platformStatus(device, id, signal),
+  ).rejects.toThrow()
+  await expect(
+    fixture({ ...value, binding: device }).client.platformStatus(device, id, signal),
+  ).rejects.toThrow()
+})

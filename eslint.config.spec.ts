@@ -94,11 +94,7 @@ it('isolates the component preview from product and authentication clients', asy
 
 it('keeps the standalone DA and its HTTP demo separate', async () => {
   const file = 'apps/device-access/src/config.ts'
-  for (const value of [
-    '../demo/client',
-    '../../mdm/src/context',
-    '@rss/device-access/src/client',
-  ]) {
+  for (const value of ['../demo/main', '../../mdm/src/context', '@rss/device-access/src/client']) {
     const errors = await ruleIds(`import { x } from '${value}'\nexport const y=x`, file)
     expect(errors.some((e) => e === 'da-boundary/contained' || e === 'no-restricted-imports')).toBe(
       true,
@@ -113,7 +109,7 @@ it('keeps the standalone DA and its HTTP demo separate', async () => {
   expect(await ruleIds("export const x=fetch('/api/v1/devices')", file)).toContain(
     'no-restricted-globals',
   )
-  expect(await ruleIds("export const x=import('../demo/client')", file)).toContain(
+  expect(await ruleIds("export const x=import('../demo/main')", file)).toContain(
     'da-boundary/contained',
   )
   expect(

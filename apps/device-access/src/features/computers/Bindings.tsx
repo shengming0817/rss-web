@@ -1,3 +1,4 @@
+import { canonicalBinding } from '@rss/device-access/model'
 import { useState } from 'react'
 import { Button, Form, Input, Modal, Select, Space } from 'antd'
 import type { Binding, BindingInput } from '@rss/device-access/model'
@@ -156,10 +157,10 @@ function BindingEditor({
   const reviewId = id,
     latest = useRead((signal) => r.client.binding(device, reviewId, signal), reviewId, false)
   function draft(v: Values, operationId: string) {
-    const body = {
+    const body = canonicalBinding({
       ...(pending ?? { expectedRevision: known?.revision ?? 0, action: action(v) }),
       operationId,
-    }
+    })
     op.remember({
       kind: 'binding',
       object: id,
@@ -184,7 +185,9 @@ function BindingEditor({
     }
     const value = await op.run((operationId, signal) => {
       const body = draft(v, operationId)
-      return r.client.changeBinding(device, id, body, signal)
+      return r.security.authorized(operationId, signal, () =>
+        r.client.changeBinding(device, id, body, signal),
+      )
     })
     if (value) {
       setKnown(value)

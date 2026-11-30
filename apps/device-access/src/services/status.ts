@@ -1,9 +1,16 @@
+import { SessionRequestRejected } from '@rss/auth-core'
 import { isRssApiError } from '@rss/api/identity'
-import { CapabilityUnavailable, CredentialWriteNotDispatched } from '@rss/device-access/model'
+import { CapabilityUnavailable, WriteNotDispatched } from '@rss/device-access/model'
 export function errorMessage(e: unknown): string {
-  if (e instanceof CredentialWriteNotDispatched) {
-    if (e.reason === 'cancelled') return '浏览器认证已取消，尚未提交凭据变更，可以重新发起。'
-    if (e.reason === 'unsupported') return '当前浏览器不支持所需的 WebAuthn 能力。'
+  if (e instanceof SessionRequestRejected)
+    return e.identityConfirmed
+      ? '登录仍有效；请求被拒绝，请重新验证操作用途并明确提交。'
+      : '未能核对登录状态；原操作已保留，请恢复连接后重新核对。'
+  if (e instanceof WriteNotDispatched) {
+    if (e.reason === 'expired') return '操作用途已过期，请重新验证原操作。'
+    if (e.reason === 'cancelled') return '浏览器认证已取消，尚未提交业务变更，可以重新发起。'
+    if (e.reason === 'unsupported')
+      return '当前浏览器缺少此操作所需的安全能力，请使用支持 Web Locks 和 WebAuthn JSON 的浏览器。'
     if (e.reason === 'busy') return '另一个认证任务正在结束，请稍后明确重试。'
     return errorMessage(e.original)
   }
@@ -26,12 +33,13 @@ export function errorMessage(e: unknown): string {
   return '暂时无法确认结果。请重新读取；写操作不会自动重放。'
 }
 export function uncertain(e: unknown) {
-  if (e instanceof CredentialWriteNotDispatched) return false
+  if (e instanceof SessionRequestRejected || e instanceof WriteNotDispatched) return false
   if (isRssApiError(e) && e.cause === 'client') return false
   return !isRssApiError(e) || e.cause !== 'wire' || !e.status || e.status >= 500
 }
 export function needsProof(e: unknown): boolean {
-  if (e instanceof CredentialWriteNotDispatched) return needsProof(e.original)
+  if (e instanceof SessionRequestRejected) return true
+  if (e instanceof WriteNotDispatched) return e.reason === 'expired' || needsProof(e.original)
   return (
     isRssApiError(e) && ['reauthentication_required', 'reauthentication_failed'].includes(e.code)
   )

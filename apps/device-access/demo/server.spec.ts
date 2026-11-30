@@ -61,3 +61,24 @@ it('serves formal configuration and RP schemas and recovers an unknown committed
       .status,
   ).toBe(403)
 })
+
+it('expires the original session once and allows a fresh demo login', () => {
+  const server = createDemoServer(),
+    root = '/api/v1/identity/tenants/' + TENANT
+  function login() {
+    return server.handle('POST', root + '/login', { login: 'demo', password: 'demo' }, {})
+  }
+  const first = login(),
+    cookie = first.headers!['Set-Cookie']!.split(';')[0]!
+  server.handle('POST', '/api/__demo/scenario', { scenario: 'expired' }, {})
+  expect(server.handle('GET', root + '/session', undefined, { cookie }).status).toBe(401)
+  const next = login()
+  expect(
+    server.handle('GET', root + '/session', undefined, {
+      cookie: next.headers!['Set-Cookie']!.split(';')[0]!,
+    }).status,
+  ).toBe(200)
+  expect(server.handle('POST', '/api/__demo/scenario', { scenario: 'offline' }, {}).status).toBe(
+    400,
+  )
+})

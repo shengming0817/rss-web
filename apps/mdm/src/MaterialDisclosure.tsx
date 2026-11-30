@@ -97,6 +97,7 @@ export function MaterialDisclosure({
         delivery.clear()
         transfer.current?.abort()
         setSecret(null)
+        setUntil(null)
         setExpired(true)
       },
       Math.max(0, Math.min(2147483647, deadline * 1000 - Date.now())),
@@ -169,9 +170,9 @@ export function MaterialDisclosure({
         if (delivery.isCurrent(epoch) && !controller.signal.aborted) {
           setSecret(value.secret)
           const localDeadline = Date.now() / 1000 + 30
-          setUntil((previous) =>
-            previous === null ? localDeadline : Math.min(previous, localDeadline),
-          )
+          const grantDeadline = input ? authorization.getSnapshot().expiresAt : null
+          setUntil(grantDeadline === null ? localDeadline : Math.min(grantDeadline, localDeadline))
+          setExpired(false)
           setUnknown(false)
         } else if (input) setUnknown(true)
       } catch (error) {

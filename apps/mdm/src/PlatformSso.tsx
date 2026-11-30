@@ -71,11 +71,16 @@ export function PlatformSso({
         </>
       )}
       <h3>{l('注册与登录状态', 'Registration and login status')}</h3>
-      <Form layout="inline" onFinish={() => setSelected(draft || undefined)}>
+      <Form layout="inline" onFinish={() => setSelected(draft.toLowerCase() || undefined)}>
         <Form.Item
           label={l('用户绑定 UUID（留空查看设备）', 'User binding UUID (empty for device)')}
+          htmlFor="mdm-platform-binding"
         >
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <Input
+            id="mdm-platform-binding"
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
         </Form.Item>
         <Button htmlType="submit">{l('读取所选绑定', 'Read selected binding')}</Button>
       </Form>
