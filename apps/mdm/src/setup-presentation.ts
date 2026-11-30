@@ -66,6 +66,8 @@ const names: Record<string, readonly [string, string]> = {
   material_version_mismatch: ['材料版本不一致', 'Material version mismatch'],
   dependency_unavailable: ['依赖不可用', 'Dependency unavailable'],
   settlement_unknown: ['结算结果未知', 'Settlement unknown'],
+  commit_unknown: ['提交结果未知', 'Commit outcome unknown'],
+  rollback_failed: ['回滚未确认', 'Rollback unconfirmed'],
 
   agent: ['Agent 通道', 'Agent channel'],
   windows_mdm: ['Windows MDM', 'Windows MDM'],
