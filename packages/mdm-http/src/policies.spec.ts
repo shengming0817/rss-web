@@ -103,44 +103,49 @@ it('rejects a batch whose returned request belongs to another event identity', a
     ).batch('fd753049-737f-5652-b607-203b78eb5309', id),
   ).rejects.toThrow('binding')
 })
-it.each(['queued', 'claimed'])(
-  'keeps member acceptance separate from native %s and rejects mismatched owner references',
-  async (state) => {
-    const member = {
-        id,
-        policyId: operationId,
-        versionId,
-        revision: 2,
-        state: 'accepted',
-        decision: { state: 'accepted', operations: [{ kind: 'native', id: versionId }] },
-        operations: [
-          {
-            reference: { kind: 'native', id: versionId },
-            state,
-            agentInstallation: null,
-            allowedActions: [],
-          },
-        ],
-      },
-      client = createPolicyEventsAdapter(
-        fixture({ items: [member], nextCursor: null }).transport,
-        '11111111-1111-4111-8111-111111111111',
-      )
-    const result = await client.members('fd753049-737f-5652-b607-203b78eb5309', id, {})
-    expect(result.items[0]?.state).toBe('accepted')
-    expect(result.items[0]?.operations[0]?.state).toBe(state)
-    const wrong = {
-      ...member,
-      operations: [{ ...member.operations[0], reference: { kind: 'native', id: operationId } }],
-    }
-    await expect(
-      createPolicyEventsAdapter(
-        fixture({ items: [wrong], nextCursor: null }).transport,
-        '11111111-1111-4111-8111-111111111111',
-      ).members('fd753049-737f-5652-b607-203b78eb5309', id, {}),
-    ).rejects.toThrow('references')
-  },
-)
+it('keeps member acceptance separate from native effect and rejects mismatched owner references', async () => {
+  const member = {
+      id,
+      policyId: operationId,
+      versionId,
+      revision: 2,
+      state: 'accepted',
+      decision: { state: 'accepted', operations: [{ kind: 'native', id: versionId }] },
+      operations: [
+        {
+          reference: { kind: 'native', id: versionId },
+          state: 'queued',
+          agentInstallation: null,
+          allowedActions: [],
+        },
+      ],
+    },
+    client = createPolicyEventsAdapter(
+      fixture({ items: [member], nextCursor: null }).transport,
+      '11111111-1111-4111-8111-111111111111',
+    )
+  const result = await client.members('fd753049-737f-5652-b607-203b78eb5309', id, {})
+  expect(result.items[0]?.state).toBe('accepted')
+  expect(result.items[0]?.operations[0]?.state).toBe('queued')
+  const claimed = await createPolicyEventsAdapter(
+    fixture({
+      items: [{ ...member, operations: [{ ...member.operations[0], state: 'claimed' }] }],
+      nextCursor: null,
+    }).transport,
+    id,
+  ).members('fd753049-737f-5652-b607-203b78eb5309', id, {})
+  expect(claimed.items[0]?.operations[0]?.state).toBe('claimed')
+  const wrong = {
+    ...member,
+    operations: [{ ...member.operations[0], reference: { kind: 'native', id: operationId } }],
+  }
+  await expect(
+    createPolicyEventsAdapter(
+      fixture({ items: [wrong], nextCursor: null }).transport,
+      '11111111-1111-4111-8111-111111111111',
+    ).members('fd753049-737f-5652-b607-203b78eb5309', id, {}),
+  ).rejects.toThrow('references')
+})
 it('preserves native collection delivery and intake without fabricating agent execution or effect', async () => {
   const report = {
       id: operationId,

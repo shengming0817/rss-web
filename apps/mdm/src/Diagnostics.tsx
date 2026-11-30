@@ -124,7 +124,11 @@ export function Diagnostics({ runtime, locale }: { runtime: Runtime; locale: Loc
                         ))
                       : '—',
                 },
-                { title: l('原因', 'Reasons'), render: (_, r) => r.reasons.join(', ') || '—' },
+                {
+                  title: l('原因', 'Reasons'),
+                  render: (_, r) =>
+                    r.reasons.map((reason) => setupName(locale, reason)).join(', ') || '—',
+                },
               ]}
             />
           </section>
@@ -211,7 +215,8 @@ function ComponentDetail({ component: c, locale }: { component: Component; local
         </p>
         {c.phases.map((phase) => (
           <p key={phase.name}>
-            {phase.name} · <SetupStatus locale={locale} value={phase.state} /> {phase.reason ?? ''}
+            {phase.name} · <SetupStatus locale={locale} value={phase.state} />{' '}
+            {phase.reason ? setupName(locale, phase.reason) : ''}
           </p>
         ))}
         {c.dispatch && (
@@ -223,12 +228,14 @@ function ComponentDetail({ component: c, locale }: { component: Component; local
         {c.runner?.scan && (
           <p>
             {l('最近扫描', 'Latest scan')} · {String(c.runner.scan.successful)} ·{' '}
-            {c.runner.scan.reason ?? '—'} · {c.runner.scan.observedAt ?? '—'}
+            {c.runner.scan.reason ? setupName(locale, c.runner.scan.reason) : '—'} ·{' '}
+            {c.runner.scan.observedAt ?? '—'}
           </p>
         )}
         {c.reasons.length > 0 && (
           <p>
-            {l('原因', 'Reasons')}: {c.reasons.join(', ')}
+            {l('原因', 'Reasons')}:{' '}
+            {c.reasons.map((reason) => setupName(locale, reason)).join(', ')}
           </p>
         )}
         {c.dependencies.length > 0 && (
@@ -337,7 +344,7 @@ function ComponentDetail({ component: c, locale }: { component: Component; local
                 key: 'failure',
                 label: l('最近失败', 'Latest failure'),
                 children: c.runner.latestFailure
-                  ? `${c.runner.latestFailure.stage}: ${c.runner.latestFailure.reason} · ${c.runner.latestFailure.observedAt ?? '—'}`
+                  ? `${c.runner.latestFailure.stage}: ${setupName(locale, c.runner.latestFailure.reason)} · ${c.runner.latestFailure.observedAt ?? '—'}`
                   : l('未观察', 'Unobserved'),
               },
             ]}

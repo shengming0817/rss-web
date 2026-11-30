@@ -1327,7 +1327,7 @@ it('opens the exact linked event batch and member read-only until the user verif
           revision: 1,
           state: 'accepted',
           decision: { state: 'accepted' },
-          operations: [{ reference: { kind: 'native', id: operation }, state: 'queued' }],
+          operations: [{ reference: { kind: 'native', id: operation }, state: 'claimed' }],
         },
       ],
       nextCursor: null,
@@ -1372,6 +1372,7 @@ it('opens the exact linked event batch and member read-only until the user verif
     expect.any(AbortSignal),
   ])
   expect(host.querySelector(`a[href*="operation=${operation}"]`)?.textContent).toContain(operation)
+  expect(host.textContent).toContain('已领取')
   expect(button('提交设备事件').matches(':disabled')).toBe(true)
   expect(submit).not.toHaveBeenCalled()
 })

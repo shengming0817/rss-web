@@ -9,6 +9,7 @@ import type { Progress, SetupPort } from '@rss/mdm-tenant-setup'
 import { createRuntimeDiagnostics } from '@rss/mdm-runtime-diagnostics'
 import type { Snapshot } from '@rss/mdm-runtime-diagnostics'
 import type { Runtime } from './runtime'
+import type { Locale } from './i18n'
 import { TenantSetup } from './TenantSetup'
 import { Passkeys } from './Passkeys'
 import { Diagnostics } from './Diagnostics'
@@ -57,8 +58,8 @@ function button(label: string) {
 async function click(label: string) {
   await act(async () => button(label).click())
 }
-async function render(runtime: Runtime, component = TenantSetup) {
-  await act(async () => root.render(h(MemoryRouter, null, h(component, { runtime, locale: 'zh' }))))
+async function render(runtime: Runtime, component = TenantSetup, locale: Locale = 'zh') {
+  await act(async () => root.render(h(MemoryRouter, null, h(component, { runtime, locale }))))
 }
 function fixture() {
   const progress: Progress = {
@@ -196,12 +197,12 @@ it('clears diagnostic snapshot while refreshing and after an independent permiss
         {
           name: 'policy',
           mounted: true,
-          phases: [],
+          phases: [{ name: 'relay', state: 'failed', reason: 'commit_unknown' }],
           dispatch: null,
           health: 'degraded',
           readiness: 'ready',
           task: 'failed',
-          reasons: [],
+          reasons: ['rollback_failed'],
           dependencies: [],
           queues: [{ name: 'private-work', count: null, truncated: null }],
           progress: null,
@@ -212,6 +213,12 @@ it('clears diagnostic snapshot while refreshing and after an independent permiss
   let resolve!: (value: Snapshot) => void
   const read = vi.fn(async () => snapshot)
   f.administration.diagnostics = createRuntimeDiagnostics({ snapshot: read })
+  await render(f.runtime, Diagnostics)
+  expect(host.textContent).toContain('提交结果未知')
+  expect(host.textContent).toContain('回滚未确认')
+  await render(f.runtime, Diagnostics, 'en')
+  expect(host.textContent).toContain('Commit outcome unknown')
+  expect(host.textContent).toContain('Rollback unconfirmed')
   await render(f.runtime, Diagnostics)
   expect(host.textContent).toContain('未观察，不表示零积压')
   vi.mocked(read).mockImplementationOnce(
