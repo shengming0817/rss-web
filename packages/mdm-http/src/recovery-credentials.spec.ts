@@ -246,11 +246,11 @@ it('projects native operation facts without claiming device verification', async
   const claimed = fixture({
     ...operation(),
     commandStatus: 'claimed',
-    observation: { ...operation().observation, progress: 'unknown', receipts: [] },
+    observation: { ...operation().observation, progress: 'claimed', receipts: [] },
   })
   expect(await claimed.core.operation(device, operationId)).toMatchObject({
     commandStatus: 'claimed',
-    observation: { progress: 'unknown', effect: 'unverified', receipts: [] },
+    observation: { progress: 'claimed', effect: 'unverified', receipts: [] },
   })
   const profile = fixture({
     ...operation(),
