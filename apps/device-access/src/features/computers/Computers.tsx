@@ -26,6 +26,7 @@ export function Computers() {
           打开设备
         </Button>
       </Form>
+      <RegistrationGrant />
     </>
   )
 }
@@ -87,9 +88,11 @@ function DeviceStatus({ device }: { device: string }) {
     platformConfig = useRead((signal) => r.client.platformConfiguration(device, signal), device)
   return (
     <>
-      <h2>组件与健康</h2>
-      <ReadState {...status} />
-      <Facts value={status.data} />
+      <section aria-label="组件与健康">
+        <h2>组件与健康</h2>
+        <ReadState {...status} />
+        <Facts value={status.data} />
+      </section>
       <h2>资产观测</h2>
       <ReadState {...inventory} />
       <Facts value={inventory.data} />
@@ -138,77 +141,112 @@ function DeviceStatus({ device }: { device: string }) {
   )
 }
 function Registration({ device }: { device: string }) {
+  return (
+    <>
+      <RegistrationGrant device={device} />
+      <RegistrationRevocation device={device} />
+    </>
+  )
+}
+function RegistrationGrant({ device }: { device?: string }) {
   const r = useDa(),
     [csr, setCsr] = useState(''),
     [secret, setSecret] = useState(''),
     [expires, setExpires] = useState(600),
-    [mode, setMode] = useState<'grant' | 'repair'>('repair'),
     [result, setResult] = useState<unknown>(),
-    grant = useMutation(`${device}/registration/grant`),
-    revoke = useMutation(`${device}/registration/revoke`)
+    mutation = useMutation(device ? `${device}/registration/repair` : 'registration/new')
   useEffect(() => {
-    const clear = () => {
+    const hide = () => {
       if (document.hidden) setSecret('')
     }
-    document.addEventListener('visibilitychange', clear)
-    return () => document.removeEventListener('visibilitychange', clear)
+    document.addEventListener('visibilitychange', hide)
+    return () => document.removeEventListener('visibilitychange', hide)
   }, [])
-  async function issue() {
-    const input = { csr, secret, expiresInSeconds: expires }
+  const originalExpiry =
+    mutation.state.receipt?.kind === 'grant' ? mutation.state.receipt.expiresInSeconds : expires
+  async function issue(recover = false) {
+    const input = { csr, secret, expiresInSeconds: recover ? originalExpiry : expires }
     setSecret('')
-    const value = await grant.run((operationId, signal) =>
-      mode === 'repair'
-        ? r.client.recoverRegistration(device, { operationId, ...input }, signal)
-        : r.client.grant({ operationId, ...input }, signal),
-    )
+    const work = (operationId: string, signal: AbortSignal) =>
+      device
+        ? r.client.recoverRegistration(device, { ...input, operationId }, signal)
+        : r.client.grant({ ...input, operationId }, signal)
+    const value = recover
+      ? await mutation.query(work, () => true)
+      : await mutation.run((operationId, signal) => {
+          mutation.remember({
+            kind: 'grant',
+            object: device ?? r.tenant,
+            expiresInSeconds: input.expiresInSeconds,
+          })
+          return work(operationId, signal)
+        })
     if (value) setResult(value)
   }
   return (
-    <>
-      <h2>注册与修复授权</h2>
-      <Select
-        aria-label="注册授权用途"
-        value={mode}
-        onChange={setMode}
-        options={[
-          { value: 'grant', label: '注册授权' },
-          { value: 'repair', label: '修复授权' },
-        ]}
-      />
+    <section aria-label={device ? '设备修复授权' : '首次注册授权'}>
+      <h2>{device ? '设备修复授权' : '首次注册授权'}</h2>
       <Form layout="vertical" onFinish={() => void issue()}>
-        <Form.Item label="设备 CSR（Base64 DER）">
-          <Input.TextArea value={csr} onChange={(e) => setCsr(e.target.value)} />
+        <Form.Item label="设备 CSR（Base64 DER）" htmlFor="da-registration-csr">
+          <Input.TextArea
+            id="da-registration-csr"
+            value={csr}
+            onChange={(event) => setCsr(event.target.value)}
+          />
         </Form.Item>
-        <Form.Item label="设备 bootstrap secret">
+        <Form.Item label="设备 bootstrap secret" htmlFor="da-registration-secret">
           <Input.Password
+            id="da-registration-secret"
             value={secret}
-            onChange={(e) => setSecret(e.target.value)}
+            onChange={(event) => setSecret(event.target.value)}
             autoComplete="off"
           />
         </Form.Item>
-        <Form.Item label="授权有效秒数">
+        <Form.Item label="授权有效秒数" htmlFor="da-registration-lifetime">
           <InputNumber
+            id="da-registration-lifetime"
             min={60}
             max={604800}
+            precision={0}
+            disabled={mutation.locked}
             value={expires}
-            onChange={(v) => setExpires(v ?? 600)}
+            onChange={(value) => setExpires(value ?? 600)}
           />
         </Form.Item>
-        <Button htmlType="submit" disabled={grant.locked || !secret || !csr}>
+        <Button htmlType="submit" disabled={mutation.locked || !csr || !secret}>
           明确签发授权
         </Button>
       </Form>
-      <WriteStatus state={grant.state} />
+      <WriteStatus state={mutation.state} />
+      {['unknown', 'accepted'].includes(mutation.state.state) && (
+        <Button disabled={!csr || !secret} onClick={() => void issue(true)}>
+          使用原编号和原输入明确重试授权
+        </Button>
+      )}
       <p>
-        此入口授权设备提交注册，不代表设备已经完成本机注册。未知结果保留原请求编号，不能恢复秘密。
+        授权受理不代表设备完成注册。未知结果只能使用原 CSR、secret
+        和操作编号明确重试；若原请求未到达，重试可能签发新授权。不会自动重发。
       </p>
+      <Facts value={result} />
+    </section>
+  )
+}
+function RegistrationRevocation({ device }: { device: string }) {
+  const r = useDa(),
+    [result, setResult] = useState<unknown>(),
+    mutation = useMutation(`${device}/registration/revoke`)
+  return (
+    <section>
       <h2>撤销当前注册</h2>
       <Button
         danger
-        disabled={revoke.locked}
+        disabled={mutation.locked}
         onClick={() =>
-          void revoke
-            .run((id, signal) => r.client.revokeRegistration(device, id, signal), true)
+          void mutation
+            .run(
+              (operationId, signal) => r.client.revokeRegistration(device, operationId, signal),
+              true,
+            )
             .then((value) => {
               if (value) setResult(value)
             })
@@ -216,9 +254,25 @@ function Registration({ device }: { device: string }) {
       >
         明确撤销此 DA 注册
       </Button>
-      <WriteStatus state={revoke.state} />
-      <p>撤销回执确认服务端事实，离线设备实际应用需要设备观察。</p>
+      <WriteStatus state={mutation.state} />
+      {['unknown', 'accepted'].includes(mutation.state.state) && (
+        <Button
+          onClick={() =>
+            void mutation
+              .query(
+                (operationId, signal) => r.client.revokeRegistration(device, operationId, signal),
+                () => true,
+              )
+              .then((value) => {
+                if (value) setResult(value)
+              })
+          }
+        >
+          以原操作编号显式核对撤销
+        </Button>
+      )}
+      <p>撤销回执确认服务端事实；离线设备实际应用需要设备观察。</p>
       <Facts value={result} />
-    </>
+    </section>
   )
 }

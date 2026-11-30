@@ -314,10 +314,12 @@ export async function platformSsoLogin(
   assertCurrent()
   if (signal.aborted || challenge.expiresAt * 1000 <= Date.now())
     throw new DOMException('Authentication expired', 'AbortError')
-  await api.postApiV1ApplePlatformSsoByTenantBrowserComplete(transport, {
+  const result = await api.postApiV1ApplePlatformSsoByTenantBrowserComplete(transport, {
     pathParams: { tenant },
     body: { challengeId: challenge.id, nonce: challenge.nonce, proof: '' },
     signal,
   })
   assertCurrent()
+  if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
+  return { sessionId: result.session.id, principalId: result.identity.principalId }
 }

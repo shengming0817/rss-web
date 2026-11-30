@@ -20,7 +20,7 @@ export interface SecurityClient {
   remove(id: string, signal: AbortSignal): Promise<void>
   reauthenticate(signal: AbortSignal): Promise<void>
   prove(value: Challenge, signal: AbortSignal): Promise<void>
-  cancel(): Promise<void>
+  cancel(owner?: AbortSignal): Promise<void>
 }
 export function createManagementClient(transport: HttpTransport, tenant: string) {
   return {
@@ -211,17 +211,43 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
         },
       ),
     publishCredentialPolicy: (device: string, body: CredentialPolicy, signal: AbortSignal) =>
-      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialPolicies(transport, {
-        pathParams: { tenant, device },
-        body,
-        signal,
-      }),
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialPolicies(
+        transport,
+        {
+          pathParams: { tenant, device },
+          body,
+          signal,
+        },
+        (value) => {
+          same(value.id, body.id)
+          same(value.version, body.version)
+          same(value.revision, body.revision)
+          same(value.device, device)
+          return value
+        },
+      ),
     requestCredential: (device: string, body: CredentialRequest, signal: AbortSignal) =>
-      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialOperations(transport, {
-        pathParams: { tenant, device },
-        body,
-        signal,
-      }),
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialOperations(
+        transport,
+        {
+          pathParams: { tenant, device },
+          body,
+          signal,
+        },
+        (value) => {
+          same(value.device, device)
+          for (const key of [
+            'operationId',
+            'bindingId',
+            'bindingGeneration',
+            'policyVersion',
+            'action',
+            'replaces',
+          ] as const)
+            same(value.request[key], body[key])
+          return value
+        },
+      ),
     credentialOperation: (device: string, id: string, signal: AbortSignal) =>
       api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialOperationsById(
         transport,
@@ -286,19 +312,43 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
         },
       ),
     grant: (body: GrantRequest, signal: AbortSignal) =>
-      api.postApiV1TenantsByTenantDaGrants(transport, { pathParams: { tenant }, body, signal }),
+      api.postApiV1TenantsByTenantDaGrants(
+        transport,
+        { pathParams: { tenant }, body, signal },
+        (value) => {
+          same(value.operationId, body.operationId)
+          return value
+        },
+      ),
     recoverRegistration: (id: string, body: GrantRequest, signal: AbortSignal) =>
-      api.postApiV1TenantsByTenantDaDevicesByIdRegistrationRecoveryGrants(transport, {
-        pathParams: { tenant, id },
-        body,
-        signal,
-      }),
+      api.postApiV1TenantsByTenantDaDevicesByIdRegistrationRecoveryGrants(
+        transport,
+        {
+          pathParams: { tenant, id },
+          body,
+          signal,
+        },
+        (value) => {
+          same(value.operationId, body.operationId)
+          same(value.device, id)
+          return value
+        },
+      ),
     revokeRegistration: (device: string, operationId: string, signal: AbortSignal) =>
-      api.postApiV1TenantsByTenantDaDevicesByDeviceRegistrationRevoke(transport, {
-        pathParams: { tenant, device },
-        body: { operationId },
-        signal,
-      }),
+      api.postApiV1TenantsByTenantDaDevicesByDeviceRegistrationRevoke(
+        transport,
+        {
+          pathParams: { tenant, device },
+          body: { operationId },
+          signal,
+        },
+        (value) => {
+          same(value.operationId, operationId)
+          same(value.device, device)
+          same(value.tenant, tenant)
+          return value
+        },
+      ),
     exportConfiguration: (
       body: api.postApiV1TenantsByTenantDaConfigurationsContract.Body.Root,
       signal: AbortSignal,
@@ -313,11 +363,19 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
         pathParams: { tenant, operation },
         signal,
       }),
-    templates: (operation: string, signal: AbortSignal) =>
-      api.getApiV1TenantsByTenantDaConfigurationOperationsByOperationTemplates(transport, {
-        pathParams: { tenant, operation },
-        signal,
-      }),
+    templates: (
+      operation: string,
+      query: api.getApiV1TenantsByTenantDaConfigurationOperationsByOperationTemplatesContract.Input['query'],
+      signal: AbortSignal,
+    ) =>
+      api.getApiV1TenantsByTenantDaConfigurationOperationsByOperationTemplates(
+        transport,
+        { pathParams: { tenant, operation }, query, signal },
+        (value) => {
+          same(value.operation, operation)
+          return value
+        },
+      ),
     offboardingIdentity: (
       device: string,
       id: string,
@@ -327,6 +385,10 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
       api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboardingIdentity(
         transport,
         { pathParams: { tenant, device, id }, body, signal },
+        (value) => {
+          same(value.operation.operationId, id)
+          return value
+        },
       ),
     offboardingIdp: (
       device: string,
@@ -337,6 +399,12 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
       api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboardingIdp(
         transport,
         { pathParams: { tenant, device, id }, body, signal },
+        (value) => {
+          same(value.operation.operationId, id)
+          if (!value.operation.idp.some((target) => target.id === body.target))
+            throw new Error('Mismatched offboarding target')
+          return value
+        },
       ),
   }
 }

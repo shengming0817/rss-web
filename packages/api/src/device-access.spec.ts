@@ -68,7 +68,7 @@ it('uses the generated DA reads and exact host configuration on one origin', asy
       readEnterpriseConfiguration(transport, { pathParams: { tenant, id: 'rp:app' } }),
     ).rejects.toMatchObject({ status: 401, cause, code })
   }
-  for (const path of [base, '/api/v1/mdm-host/config.json', '/api/da-demo/computers'])
+  for (const path of [base, '/api/v1/mdm-host/config.json'])
     await expect(
       transport.request({ method: 'GET', path, successStatus: 200, decode: (v) => v }),
     ).rejects.toMatchObject({ cause: 'client' })
@@ -81,5 +81,31 @@ it('uses the generated DA reads and exact host configuration on one origin', asy
       decode: (v) => v,
     }),
   ).rejects.toMatchObject({ cause: 'client' })
+  mock.restore()
+})
+it('keeps unknown and malformed business errors uncertain instead of authorizing a retry', async () => {
+  const instance = axios.create(),
+    mock = new AxiosMockAdapter(instance)
+  const spy = vi.spyOn(axios, 'create').mockReturnValueOnce(instance)
+  const transport = createDeviceAccessTransport()
+  spy.mockRestore()
+  const tenant = '11111111-1111-4111-8111-111111111111',
+    path = '/api/v1/tenants/' + tenant + '/device-access/enterprise/configuration',
+    json = { 'content-type': 'application/json' }
+  for (const [status, body] of [
+    [409, { code: 'future_conflict' }],
+    [403, { code: 'reauthentication_required', extra: true }],
+    [409, { code: 'operation_conflict', issuanceId: 'bad' }],
+    [400, { code: 'action_not_supported', detail: 'untrusted' }],
+  ] as const) {
+    mock.onGet(path).reply(status, body, json)
+    await expect(
+      listEnterpriseConfigurations(transport, { pathParams: { tenant } }),
+    ).rejects.toMatchObject({ cause: 'protocol' })
+  }
+  mock.onGet(path).reply(409, { code: 'operation_conflict' }, json)
+  await expect(
+    listEnterpriseConfigurations(transport, { pathParams: { tenant } }),
+  ).rejects.toMatchObject({ cause: 'wire', code: 'operation_conflict' })
   mock.restore()
 })

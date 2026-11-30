@@ -6,6 +6,7 @@ import base64
 from datetime import datetime,timezone
 import hashlib
 import json
+from pathlib import Path
 import subprocess
 import time
 from uuid import uuid4
@@ -43,16 +44,16 @@ def seed(fixture):
     receipt = dict(serviceId=instance, tenant=tenant, deviceId=device, credential=credential, issuanceId=issuance, operationId=operation)
     configuration = dict(enabled=True,selfEnrollment=True,role=None,windows=dict(kind='rss_factor',accounts=['local']),mac=None)
     publication = dict(id=policy, revision=1, version=version, target=dict(kind='tenant_default'), enabled=True, managedFields=[], configuration=configuration)
-    frozen = dict(kind='device_access', configuration=configuration, publication=publication)
+    frozen = dict(kind='device_access', configuration=configuration, publication=publication,fieldAuthority={})
     frozen_bytes = json.dumps(frozen, separators=(',', ':'), sort_keys=True).encode()
     def q(value):
         return "'" + str(value).replace("'", "''") + "'"
     def doc(value):
         return q(json.dumps(value, separators=(',', ':'))) + '::jsonb'
     t = q(tenant)
-    sql = ["BEGIN", f"SELECT set_config('rss.tenant_id',{t},true)",
+    sql = ["BEGIN", f"SELECT set_config('rss.tenant_id',{t},true)",f"SELECT set_config('rss.execution_epoch','{fixture.config['installation']['epoch']}',true)",
            f"INSERT INTO rss_da.certificate_grants(certificate_purpose,tenant_id,id,operation_id,source,actor,instance,device,secret_digest,request_digest,state,expires_at) VALUES('da_device',{t},{q(grant)},{q(grant)},'administrator',{q(actor)},{q(instance)},{q(device)},repeat('0',64),repeat('1',64),'consumed',clock_timestamp()+interval '1 hour')",
-           f"INSERT INTO rss_da.devices(tenant_id,id,channel,certificate_grant_id,state,purpose,epoch) VALUES({t},{q(device)},NULL,{q(grant)},'active','da_device',{q(uuid.uuid4())})",
+           f"INSERT INTO rss_da.devices(tenant_id,id,channel,certificate_grant_id,state,purpose,epoch) VALUES({t},{q(device)},NULL,{q(grant)},'active','da_device',{q(uuid4())})",
            f"INSERT INTO rss_da.credentials(tenant_id,id,device,purpose,channel,locator,state) VALUES({t},{q(credential)},{q(device)},'da_device',NULL,{q(fingerprint)},'active')",
            f"INSERT INTO rss_da.certificate_issuances(tenant_id,id,grant_id,operation_id,request_digest,authority_digest,csr,spki,identity,profile,not_before,not_after,state,certificate_chain,metadata,fingerprint,activation_operation,activation_digest,activation_result,credential) VALUES({t},{q(issuance)},{q(grant)},{q(operation)},repeat('1',64),{q(hashlib.sha256(issuer).hexdigest())},decode({q(csr.hex())},'hex'),{q(public_digest)},{q(paths['identity'])},'{{}}',{dates[0]},{dates[1]},'issued',{doc([base64.b64encode(certificate).decode()])},{doc(metadata)},{q(fingerprint)},{q(operation)},repeat('3',64),{doc(dict(kind='da_device',receipt=receipt))},{q(credential)})",
            f"INSERT INTO rss_da.policies(tenant_id,id,revision,current_version,version_number,state,definition,author,updated_at) VALUES({t},{q(policy)},1,{q(version)},1,'enabled',{doc(publication)},{doc(dict(principal=actor,instance=instance))},{int(time.time())})",

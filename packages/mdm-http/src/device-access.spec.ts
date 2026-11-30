@@ -195,3 +195,32 @@ it('delegates native proof to the extension and never replays completion after a
   })
   expect(current).toHaveBeenCalledOnce()
 })
+it('returns only native completion coordinates for the existing session owner to compare with its Cookie', async () => {
+  const { platformSsoLogin } = await import('./device-access')
+  const request = vi.fn(async (o: RequestOptions<unknown>) =>
+    o.decode(
+      o.path.endsWith('/begin')
+        ? {
+            id,
+            nonce: 'nonce',
+            expiresAt: Math.floor(Date.now() / 1000) + 120,
+            audience: 'rss-mdm-browser',
+          }
+        : {
+            session: { id, issuedAt: 1, idleExpiresAt: 9999999999, absoluteExpiresAt: 9999999999 },
+            identity: { principalId: other, hasLocalPassword: false },
+            csrfToken: 'a'.repeat(64),
+          },
+    ),
+  )
+  await expect(
+    platformSsoLogin(
+      { request } as unknown as HttpTransport,
+      id,
+      other,
+      new AbortController().signal,
+      () => {},
+    ),
+  ).resolves.toEqual({ sessionId: id, principalId: other })
+  expect(request.mock.calls[1]?.[0].body).toEqual({ challengeId: id, nonce: 'nonce', proof: '' })
+})

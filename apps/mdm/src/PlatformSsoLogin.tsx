@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Button, Form, Input } from 'antd'
 import type { Runtime } from './runtime'
 import type { Locale } from './i18n'
@@ -15,6 +15,7 @@ export function PlatformSsoLogin({
   busy: boolean
   run: (work: () => Promise<void>) => Promise<unknown>
 }) {
+  const inputId = useId()
   const l = labels(locale),
     [bindingId, setBindingId] = useState(''),
     controller = useRef<AbortController | null>(null)
@@ -47,8 +48,9 @@ export function PlatformSsoLogin({
           void run(() => runtime.platformSsoLogin(bindingId, c.signal))
         }}
       >
-        <Form.Item label={l('已知用户绑定 UUID', 'Known user binding UUID')}>
+        <Form.Item htmlFor={inputId} label={l('已知用户绑定 UUID', 'Known user binding UUID')}>
           <Input
+            id={inputId}
             autoComplete="off"
             value={bindingId}
             onChange={(e) => setBindingId(e.target.value)}

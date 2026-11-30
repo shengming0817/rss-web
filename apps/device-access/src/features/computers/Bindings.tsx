@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import { Button, Form, Input, Modal, Select, Space } from 'antd'
 import type { Binding, BindingInput } from '@rss/device-access/model'
-import { useDa } from '../../context'
+import { useDa, type DaRuntime } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
 import { Catalog, Facts, PurposeProof } from '../../ui/management'
 import { ReadState, WriteStatus } from '../../ui/common'
+const canonicalUuid = (value: string) => value.trim().toLowerCase()
+const validUuid = (value: string) =>
+  /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(canonicalUuid(value)) &&
+  canonicalUuid(value) !== '00000000-0000-0000-0000-000000000000'
 const columns = [
   'id',
   'revision',
@@ -49,6 +53,7 @@ export function BindingPanel({ device }: { device: string }) {
         新建账户绑定
       </Button>
       <Catalog
+        label="设备绑定目录"
         key={refresh}
         columns={columns}
         scope={device}
@@ -113,7 +118,7 @@ function BindingEditor({
     [pending, setPending] = useState<BindingInput | null>(null),
     [observed, setObserved] = useState<Binding>(),
     [form] = Form.useForm<Values>(),
-    op = useMutation(`${device}/binding/${id}`),
+    op = useMutation(`${device}/binding/${id}`, { cas: true }),
     kind = Form.useWatch('kind', form),
     account = Form.useWatch('account', form)
   function action(v: Values): BindingInput['action'] {
@@ -148,12 +153,26 @@ function BindingEditor({
           },
     }
   }
+  const reviewId = id,
+    latest = useRead((signal) => r.client.binding(device, reviewId, signal), reviewId, false)
   async function save(v: Values) {
     const value = await op.run((operationId, signal) => {
       const body = {
         ...(pending ?? { expectedRevision: known?.revision ?? 0, action: action(v) }),
         operationId,
       }
+      op.remember({
+        kind: 'binding',
+        object: id,
+        revision: body.expectedRevision + 1,
+        ...(body.action.kind === 'put'
+          ? {
+              instance: body.action.instance,
+              principal: body.action.principal,
+              policy: body.action.policy,
+            }
+          : {}),
+      })
       setPending(body)
       return r.client.changeBinding(device, id, body, signal)
     })
@@ -164,18 +183,19 @@ function BindingEditor({
     }
   }
   async function query() {
+    const expected = op.state.receipt
+    if (expected?.kind !== 'binding') return
     const value = await op.query(
       async (operationId, signal) => {
         const value = await r.client.bindingOperation(device, operationId, signal)
-        if (value.id !== id || (pending && value.revision !== pending.expectedRevision + 1))
-          throw new Error('Wrong original binding')
         if (
-          pending?.action.kind === 'put' &&
-          (value.instance !== pending.action.instance ||
-            value.principal !== pending.action.principal ||
-            value.policy !== pending.action.policy)
+          value.id !== expected.object ||
+          value.revision !== expected.revision ||
+          (expected.instance !== undefined && value.instance !== expected.instance) ||
+          (expected.principal !== undefined && value.principal !== expected.principal) ||
+          (expected.policy !== undefined && value.policy !== expected.policy)
         )
-          throw new Error('Wrong original subject')
+          throw new Error('Wrong original binding')
         return value
       },
       () => true,
@@ -302,7 +322,9 @@ function BindingEditor({
         <Button
           disabled={op.locked}
           onClick={() =>
-            void r.client.binding(device, id, new AbortController().signal).then(setObserved)
+            void latest.reload().then((value) => {
+              if (value) setObserved(value)
+            })
           }
         >
           读取最新绑定以核对
@@ -311,6 +333,7 @@ function BindingEditor({
           <Button
             onClick={() => {
               setKnown(observed)
+              latest.reset()
               setObserved(undefined)
               setPending(null)
               op.acceptRevision()
@@ -323,6 +346,7 @@ function BindingEditor({
       {pending && op.state.state === 'idle' && !op.state.proof && !op.state.review && (
         <Button onClick={() => setPending(null)}>返回编辑草稿</Button>
       )}
+      <ReadState {...latest} />
       <PurposeProof
         mutation={op}
         begin={(signal) =>
@@ -337,11 +361,7 @@ function BindingEditor({
 function OriginalBindingOperation({ device }: { device: string }) {
   const r = useDa(),
     [draft, setDraft] = useState(''),
-    [id, setId] = useState(''),
-    [target, setTarget] = useState(''),
-    [outcome, setOutcome] = useState<unknown>(),
-    identity = useMutation(`${device}/offboarding/identity/${id}`),
-    idp = useMutation(`${device}/offboarding/idp/${id}`)
+    [id, setId] = useState('')
   const original = useRead(
       (signal) => r.client.bindingOperation(device, id, signal),
       `${device}/${id}`,
@@ -360,11 +380,17 @@ function OriginalBindingOperation({ device }: { device: string }) {
   return (
     <section>
       <h2>原操作与执行</h2>
-      <Form layout="inline" onFinish={() => setId(draft)}>
-        <Form.Item label="原操作 UUID">
-          <Input value={draft} onChange={(e) => setDraft(e.target.value)} />
+      <Form layout="inline" onFinish={() => setId(canonicalUuid(draft))}>
+        <Form.Item label="原操作 UUID" htmlFor="da-original-binding-operation">
+          <Input
+            id="da-original-binding-operation"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+          />
         </Form.Item>
-        <Button htmlType="submit">读取原操作</Button>
+        <Button htmlType="submit" disabled={!validUuid(draft)}>
+          读取原操作
+        </Button>
       </Form>
       <ReadState {...original} />
       <Facts value={original.data} />
@@ -373,89 +399,175 @@ function OriginalBindingOperation({ device }: { device: string }) {
       <ReadState {...offboarding} />
       <Facts value={offboarding.data} />
       {original.data?.serverState === 'revoked' && (
-        <>
-          <h3>离职处置</h3>
-          <Space>
-            <Button
-              danger
-              disabled={identity.locked}
-              onClick={() =>
-                void identity
-                  .run(
-                    (_operationId, signal) =>
-                      r.client.offboardingIdentity(device, id, { kind: 'execute' }, signal),
-                    true,
-                  )
-                  .then(setOutcome)
-              }
-            >
-              执行 Identity 处置
-            </Button>
-            <Button
-              onClick={() =>
-                void r.client
-                  .offboardingIdentity(
-                    device,
-                    id,
-                    { kind: 'reconcile' },
-                    new AbortController().signal,
-                  )
-                  .then(setOutcome)
-              }
-            >
-              核对 Identity 原处置
-            </Button>
-          </Space>
-          <WriteStatus state={identity.state} locator={false} />
-          <Input
-            aria-label="IdP 目标 UUID"
-            value={target}
-            onChange={(e) => setTarget(e.target.value)}
-          />
-          <Space>
-            {(['disable_account', 'revoke_sessions'] as const).map((action) => (
-              <Button
-                danger
-                key={action}
-                disabled={!target || idp.locked}
-                onClick={() =>
-                  void idp
-                    .run(
-                      (_operationId, signal) =>
-                        r.client.offboardingIdp(
-                          device,
-                          id,
-                          { kind: 'execute', target, action },
-                          signal,
-                        ),
-                      true,
-                    )
-                    .then(setOutcome)
-                }
-              >
-                {action}
-              </Button>
-            ))}
-            <Button
-              disabled={!target}
-              onClick={() =>
-                void r.client
-                  .offboardingIdp(
-                    device,
-                    id,
-                    { kind: 'reconcile', target },
-                    new AbortController().signal,
-                  )
-                  .then(setOutcome)
-              }
-            >
-              核对 IdP 原处置
-            </Button>
-          </Space>
-          <WriteStatus state={idp.state} locator={false} />
-          <Facts value={outcome} />
-        </>
+        <OffboardingActions key={`${device}/${id}`} device={device} operation={id} />
       )}
+    </section>
+  )
+}
+function OffboardingActions({ device, operation }: { device: string; operation: string }) {
+  const [target, setTarget] = useState(''),
+    [selected, setSelected] = useState('')
+  return (
+    <section>
+      <h3>离职处置</h3>
+      <IdentityDisposition device={device} operation={operation} />
+      <Form layout="inline" onFinish={() => setSelected(canonicalUuid(target))}>
+        <Form.Item label="IdP 目标 UUID" htmlFor="da-offboarding-idp-target">
+          <Input
+            id="da-offboarding-idp-target"
+            value={target}
+            onChange={(event) => setTarget(event.target.value)}
+          />
+        </Form.Item>
+        <Button htmlType="submit" disabled={!validUuid(target)}>
+          选择 IdP 目标
+        </Button>
+      </Form>
+      {selected && (
+        <IdpDisposition key={selected} device={device} operation={operation} target={selected} />
+      )}
+    </section>
+  )
+}
+type IdentityProgress = Awaited<ReturnType<DaRuntime['client']['offboardingIdentity']>>
+type IdpProgress = Awaited<ReturnType<DaRuntime['client']['offboardingIdp']>>
+const unresolvedPhase = (phase: string) => ['executing', 'unknown'].includes(phase)
+function IdentityDisposition({ device, operation }: { device: string; operation: string }) {
+  const r = useDa(),
+    [result, setResult] = useState<IdentityProgress>(),
+    mutation = useMutation(`${device}/offboarding/${operation}/identity`),
+    current = useRead(
+      (signal) => r.client.offboarding(device, operation, signal),
+      `${device}/${operation}`,
+    )
+  const phase = (result ?? current.data)?.operation.identity
+  const settled = (value: IdentityProgress) => !unresolvedPhase(value.operation.identity)
+  async function execute() {
+    const value = await mutation.run(
+      (_id, signal) => r.client.offboardingIdentity(device, operation, { kind: 'execute' }, signal),
+      (value) => !settled(value),
+    )
+    if (value) setResult(value)
+  }
+  async function reconcile() {
+    const work = (signal: AbortSignal) =>
+      r.client.offboardingIdentity(device, operation, { kind: 'reconcile' }, signal)
+    const value = mutation.state.id
+      ? await mutation.query((_id, signal) => work(signal), settled)
+      : await mutation.run(
+          (_id, signal) => work(signal),
+          (value) => !settled(value),
+        )
+    if (value) setResult(value)
+  }
+  return (
+    <section aria-label="Identity 离职处置">
+      <Button
+        danger
+        disabled={
+          mutation.locked ||
+          current.busy ||
+          !phase ||
+          phase === 'confirmed' ||
+          unresolvedPhase(phase)
+        }
+        onClick={() => void execute()}
+      >
+        执行 Identity 处置
+      </Button>
+      <Button
+        disabled={mutation.locked && mutation.state.state === 'busy'}
+        onClick={() => void reconcile()}
+      >
+        核对 Identity 原处置
+      </Button>
+      <WriteStatus state={mutation.state} locator={false} />
+      <ReadState {...current} />
+      <Facts value={phase} />
+    </section>
+  )
+}
+function IdpDisposition({
+  device,
+  operation,
+  target,
+}: {
+  device: string
+  operation: string
+  target: string
+}) {
+  const r = useDa(),
+    [result, setResult] = useState<IdpProgress>(),
+    mutation = useMutation(`${device}/offboarding/${operation}/idp/${target}`),
+    current = useRead(
+      (signal) => r.client.offboarding(device, operation, signal),
+      `${device}/${operation}/${target}`,
+    )
+  const selected = (result ?? current.data)?.operation.idp.find((value) => value.id === target)
+  const settled = (value: IdpProgress) => {
+    const selected = value.operation.idp.find((value) => value.id === target)
+    return !!selected && !unresolvedPhase(selected.account) && !unresolvedPhase(selected.sessions)
+  }
+  async function execute(action: 'disable_account' | 'revoke_sessions') {
+    const value = await mutation.run(
+      (_id, signal) =>
+        r.client.offboardingIdp(device, operation, { kind: 'execute', target, action }, signal),
+      (value) => !settled(value),
+    )
+    if (value) setResult(value)
+  }
+  async function reconcile() {
+    const work = (signal: AbortSignal) =>
+      r.client.offboardingIdp(device, operation, { kind: 'reconcile', target }, signal)
+    const value = mutation.state.id
+      ? await mutation.query((_id, signal) => work(signal), settled)
+      : await mutation.run(
+          (_id, signal) => work(signal),
+          (value) => !settled(value),
+        )
+    if (value) setResult(value)
+  }
+  return (
+    <section aria-label={`IdP 处置 ${target}`}>
+      <ReadState {...current} />
+      <p>
+        账户禁用：
+        <Facts value={selected?.account} />
+      </p>
+      <Button
+        danger
+        disabled={
+          mutation.locked ||
+          current.busy ||
+          !selected ||
+          selected.account === 'confirmed' ||
+          unresolvedPhase(selected.account)
+        }
+        onClick={() => void execute('disable_account')}
+      >
+        disable_account
+      </Button>
+      <p>
+        会话撤销：
+        <Facts value={selected?.sessions} />
+      </p>
+      <Button
+        danger
+        disabled={
+          mutation.locked ||
+          current.busy ||
+          selected?.account !== 'confirmed' ||
+          selected.sessions === 'confirmed' ||
+          unresolvedPhase(selected.sessions)
+        }
+        onClick={() => void execute('revoke_sessions')}
+      >
+        revoke_sessions
+      </Button>
+      <Button disabled={mutation.state.state === 'busy'} onClick={() => void reconcile()}>
+        核对 IdP 目标处置
+      </Button>
+      <WriteStatus state={mutation.state} locator={false} />
     </section>
   )
 }

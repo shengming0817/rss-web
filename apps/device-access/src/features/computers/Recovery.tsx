@@ -24,6 +24,8 @@ export function RecoveryPanel({ device }: { device: string }) {
     <>
       <h2>恢复材料</h2>
       <Catalog
+        label="恢复材料目录"
+        required={['id', 'version']}
         scope={device}
         columns={columns}
         load={(query, signal) => r.client.materials(device, query, signal)}
@@ -133,20 +135,21 @@ function Disclosure({
     </Modal>
   )
 }
+const terminalCredentialStates = new Set(['applied', 'unchanged', 'superseded', 'retired'])
 function CredentialRotation({ device }: { device: string }) {
   const r = useDa(),
-    [bindingId, setBindingId] = useState(''),
+    [bindingDraft, setBindingDraft] = useState(''),
     [selected, setSelected] = useState(''),
     [action, setAction] = useState<'verify' | 'rotate'>('verify'),
-    [policyId] = useState(crypto.randomUUID),
-    [revision, setRevision] = useState(1),
+    [policyId, setPolicyId] = useState<string>(() => crypto.randomUUID()),
+    [base, setBase] = useState<CredentialPolicy | null>(null),
+    [submitted, setSubmitted] = useState<CredentialPolicy | null>(null),
+    [confirmed, setConfirmed] = useState<CredentialPolicy | null>(null),
     [notBefore, setNotBefore] = useState(Math.floor(Date.now() / 1000)),
     [expiresAt, setExpiresAt] = useState(Math.floor(Date.now() / 1000) + 3600),
     [lifetime, setLifetime] = useState(300),
-    [policy, setPolicy] = useState<CredentialPolicy | null>(null),
-    [policyReady, setPolicyReady] = useState(false),
-    [result, setResult] = useState<CredentialOperation>(),
     [replaces, setReplaces] = useState(''),
+    [result, setResult] = useState<CredentialOperation>(),
     [original, setOriginal] = useState(''),
     [readId, setReadId] = useState(''),
     [versionDraft, setVersionDraft] = useState(''),
@@ -157,7 +160,7 @@ function CredentialRotation({ device }: { device: string }) {
       !!selected,
     ),
     publication = useMutation(`${device}/credential-policy`),
-    run = useMutation(`${device}/credential-run`),
+    run = useMutation(`${device}/credential-run/${selected}`),
     originalRun = useRead(
       (signal) => r.client.credentialOperation(device, readId, signal),
       `${device}/${readId}`,
@@ -168,13 +171,38 @@ function CredentialRotation({ device }: { device: string }) {
       `${device}/${policyRead}`,
       !!policyRead,
     )
+  const expected =
+    publication.state.receipt?.kind === 'credential_policy' ? publication.state.receipt : null
+  const loginOperation = (value: CredentialPolicy) =>
+    value.operation.kind === 'rotate_rss_login' || value.operation.kind === 'verify_rss_login'
+      ? value.operation
+      : null
+  const eligible =
+    confirmed &&
+    binding.data &&
+    loginOperation(confirmed)?.binding === binding.data.id &&
+    loginOperation(confirmed)?.bindingGeneration === binding.data.bindingGeneration &&
+    loginOperation(confirmed)?.kind ===
+      (action === 'rotate' ? 'rotate_rss_login' : 'verify_rss_login')
+  function selectPolicy(value: CredentialPolicy) {
+    const operation = loginOperation(value)
+    if (!operation) return
+    setConfirmed(value)
+    setBase(value)
+    setSubmitted(null)
+    setPolicyId(value.id)
+    if (selected !== operation.binding) setReplaces('')
+    setSelected(operation.binding)
+    setBindingDraft(operation.binding)
+    setAction(operation.kind === 'rotate_rss_login' ? 'rotate' : 'verify')
+  }
   async function publish() {
     const b = binding.data
     if (!b || b.account?.platform !== 'windows') return
-    const body: CredentialPolicy = policy ?? {
+    const body: CredentialPolicy = {
       id: policyId,
       version: crypto.randomUUID(),
-      revision,
+      revision: (base?.revision ?? 0) + 1,
       device,
       operation: {
         kind: action === 'rotate' ? 'rotate_rss_login' : 'verify_rss_login',
@@ -187,50 +215,120 @@ function CredentialRotation({ device }: { device: string }) {
       expiresAt,
       runLifetimeSeconds: lifetime,
     }
-    setPolicy(body)
-    const value = await publication.run((_id, signal) =>
-      r.client.publishCredentialPolicy(device, body, signal),
-    )
+    setSubmitted(body)
+    const value = await publication.run((_id, signal) => {
+      publication.remember({
+        kind: 'credential_policy',
+        object: body.id,
+        version: body.version,
+        revision: body.revision,
+      })
+      return r.client.publishCredentialPolicy(device, body, signal)
+    })
     if (value) {
-      setPolicy(value)
-      setPolicyReady(true)
+      setConfirmed(value)
+      setBase(value)
     }
+  }
+  async function recoverPolicy() {
+    if (!expected) return
+    const value = await publication.query(
+      async (_id, signal) => {
+        const value = await r.client.credentialPolicy(device, expected.version, signal)
+        if (value.id !== expected.object || value.revision !== expected.revision)
+          throw new Error('Wrong original credential authorization')
+        return value
+      },
+      () => true,
+    )
+    if (value) selectPolicy(value)
   }
   async function execute() {
     const b = binding.data
-    if (!b || !policy) return
-    const value = await run.run(
-      (operationId, signal) =>
-        r.client.requestCredential(
-          device,
-          {
-            operationId,
-            bindingId: b.id,
-            bindingGeneration: b.bindingGeneration,
-            policyVersion: policy.version,
-            action,
-            replaces: replaces || null,
-          },
-          signal,
-        ),
-      true,
-    )
+    if (!b || !confirmed || !eligible) return
+    const body = {
+      bindingId: b.id,
+      bindingGeneration: b.bindingGeneration,
+      policyVersion: confirmed.version,
+      action,
+      replaces: replaces || null,
+    }
+    const value = await run.run((operationId, signal) => {
+      run.remember({
+        kind: 'credential_run',
+        object: b.id,
+        policyVersion: confirmed.version,
+        bindingGeneration: b.bindingGeneration,
+        action,
+      })
+      return r.client.requestCredential(device, { operationId, ...body }, signal)
+    }, true)
     if (value) setResult(value)
+  }
+  async function queryRun(next?: 'verify' | 'rotate') {
+    const expected = run.state.receipt
+    if (expected?.kind !== 'credential_run') return
+    const value = await run.query(
+      async (operationId, signal) => {
+        const value = await r.client.credentialOperation(device, operationId, signal)
+        if (
+          value.request.bindingId !== expected.object ||
+          value.request.bindingGeneration !== expected.bindingGeneration ||
+          value.request.policyVersion !== expected.policyVersion ||
+          value.request.action !== expected.action
+        )
+          throw new Error('Wrong original credential execution')
+        return value
+      },
+      (value) =>
+        terminalCredentialStates.has(value.state) ||
+        (!!next && value.state === 'accepted') ||
+        (next === 'verify' && value.state === 'pending_application'),
+    )
+    if (!value) return
+    setResult(value)
+    if (terminalCredentialStates.has(value.state)) setReplaces('')
+    if (next && run.state.state === 'idle') {
+      setReplaces(
+        ['accepted', 'pending_application'].includes(value.state) ? value.request.operationId : '',
+      )
+      setAction(next)
+      setConfirmed(null)
+      setSubmitted(null)
+      // A replacement gets its own authorization; publishing it must not revoke the original run's policy.
+      setBase(null)
+      setPolicyId(crypto.randomUUID())
+    }
+  }
+  function editAuthorization(nextAction = action) {
+    setAction(nextAction)
+    setConfirmed(null)
+    setSubmitted(null)
   }
   return (
     <section>
       <h2>凭据授权与轮换</h2>
-      <Form layout="inline" onFinish={() => setSelected(bindingId)}>
-        <Form.Item label="当前绑定 UUID">
-          <Input value={bindingId} onChange={(e) => setBindingId(e.target.value)} />
+      <Form layout="inline" onFinish={() => setSelected(bindingDraft)}>
+        <Form.Item label="当前绑定 UUID" htmlFor="da-credential-binding">
+          <Input
+            id="da-credential-binding"
+            value={bindingDraft}
+            onChange={(event) => setBindingDraft(event.target.value)}
+          />
         </Form.Item>
-        <Button htmlType="submit" disabled={publication.locked || run.locked || !!policy}>
+        <Button
+          htmlType="submit"
+          disabled={publication.locked || run.locked || !!submitted || !!confirmed}
+        >
           读取绑定
         </Button>
       </Form>
       <ReadState {...binding} />
       <Facts value={binding.data} />
-      <Form layout="vertical" disabled={publication.locked || run.locked || !!policy}>
+      <Form
+        layout="vertical"
+        disabled={publication.locked || run.locked || !!submitted || !!confirmed}
+      >
         <Form.Item label="动作">
           <Select
             value={action}
@@ -241,84 +339,134 @@ function CredentialRotation({ device }: { device: string }) {
             ]}
           />
         </Form.Item>
-        <Form.Item label="策略下一修订">
-          <InputNumber min={1} value={revision} onChange={(v) => setRevision(v ?? 1)} />
-        </Form.Item>
+        <p>
+          策略 {policyId} · 下一修订 {(base?.revision ?? 0) + 1}
+        </p>
         <Form.Item label="授权开始时间（UNIX 秒）">
-          <InputNumber value={notBefore} onChange={(v) => setNotBefore(v ?? 0)} />
+          <InputNumber
+            precision={0}
+            value={notBefore}
+            onChange={(value) => setNotBefore(value ?? 0)}
+          />
         </Form.Item>
         <Form.Item label="授权结束时间（UNIX 秒）">
-          <InputNumber value={expiresAt} onChange={(v) => setExpiresAt(v ?? 0)} />
+          <InputNumber
+            precision={0}
+            value={expiresAt}
+            onChange={(value) => setExpiresAt(value ?? 0)}
+          />
         </Form.Item>
         <Form.Item label="单次运行最长秒数">
-          <InputNumber min={1} value={lifetime} onChange={(v) => setLifetime(v ?? 300)} />
-        </Form.Item>
-        <Form.Item label="原运行 UUID（核验或替代时填写）">
-          <Input value={replaces} onChange={(e) => setReplaces(e.target.value)} />
+          <InputNumber
+            precision={0}
+            min={60}
+            max={604800}
+            value={lifetime}
+            onChange={(value) => setLifetime(value ?? 300)}
+          />
         </Form.Item>
       </Form>
       <Button
-        disabled={publication.locked || !!policy || binding.data?.account?.platform !== 'windows'}
+        disabled={
+          publication.locked ||
+          run.locked ||
+          !!submitted ||
+          !!confirmed ||
+          binding.data?.account?.platform !== 'windows'
+        }
         onClick={() => void publish()}
       >
         明确发布凭据授权版本
       </Button>
       <WriteStatus state={publication.state} locator={false} />
-      {policy && (
+      {expected && (
         <>
-          <p>原凭据授权版本：{policy.version}</p>
+          <p>原凭据授权版本：{expected.version}</p>
           <Button
-            onClick={() =>
-              void publication
-                .query(
-                  (_id, signal) => r.client.credentialPolicy(device, policy.version, signal),
-                  () => true,
-                )
-                .then((value) => {
-                  if (value) {
-                    setPolicy(value)
-                    setPolicyReady(true)
-                  }
-                })
-            }
+            disabled={publication.state.state === 'busy'}
+            onClick={() => void recoverPolicy()}
           >
             读取原授权版本
           </Button>
-          <Facts value={policy} />
-          <Button
-            disabled={!policyReady || run.locked || !binding.data}
-            onClick={() => void execute()}
-          >
+        </>
+      )}
+      {submitted && !confirmed && publication.state.state === 'idle' && (
+        <Button onClick={() => setSubmitted(null)}>修改被拒绝的授权草稿</Button>
+      )}
+      {confirmed && (
+        <>
+          <Facts value={confirmed} />
+          <Button disabled={!eligible || run.locked} onClick={() => void execute()}>
             明确发起凭据操作
+          </Button>
+          <Button disabled={run.locked || publication.locked} onClick={() => editAuthorization()}>
+            基于此版本编辑下一修订
           </Button>
         </>
       )}
-      <WriteStatus
-        state={run.state}
-        query={() =>
-          run
-            .query((id, signal) => r.client.credentialOperation(device, id, signal))
-            .then(setResult)
-        }
-      />
+      <Form.Item label="原运行 UUID（核验或替代时填写）" htmlFor="da-credential-replaces">
+        <Input
+          id="da-credential-replaces"
+          disabled={run.locked}
+          value={replaces}
+          onChange={(event) => setReplaces(event.target.value)}
+        />
+      </Form.Item>
+      <WriteStatus state={run.state} query={() => void queryRun()} />
       <Facts value={result} />
+      {result && (
+        <>
+          <Button
+            disabled={
+              run.state.state === 'busy' ||
+              !['accepted', 'pending_application', ...terminalCredentialStates].includes(
+                result.state,
+              )
+            }
+            onClick={() => void queryRun('verify')}
+          >
+            读取原回执并准备核验
+          </Button>
+          {(result.state === 'accepted' || terminalCredentialStates.has(result.state)) && (
+            <Button disabled={run.state.state === 'busy'} onClick={() => void queryRun('rotate')}>
+              读取原回执并准备后续轮换
+            </Button>
+          )}
+        </>
+      )}
       <Form layout="inline" onFinish={() => setReadId(original)}>
-        <Form.Item label="原凭据操作 UUID">
-          <Input value={original} onChange={(e) => setOriginal(e.target.value)} />
+        <Form.Item label="原凭据操作 UUID" htmlFor="da-credential-original">
+          <Input
+            id="da-credential-original"
+            value={original}
+            onChange={(event) => setOriginal(event.target.value)}
+          />
         </Form.Item>
         <Button htmlType="submit">读取原凭据操作</Button>
       </Form>
       <ReadState {...originalRun} />
       <Facts value={originalRun.data} />
       <Form layout="inline" onFinish={() => setPolicyRead(versionDraft)}>
-        <Form.Item label="已有凭据授权版本 UUID">
-          <Input value={versionDraft} onChange={(e) => setVersionDraft(e.target.value)} />
+        <Form.Item label="已有凭据授权版本 UUID" htmlFor="da-existing-credential-version">
+          <Input
+            id="da-existing-credential-version"
+            value={versionDraft}
+            onChange={(event) => setVersionDraft(event.target.value)}
+          />
         </Form.Item>
         <Button htmlType="submit">读取已有授权版本</Button>
       </Form>
       <ReadState {...readPolicy} />
       <Facts value={readPolicy.data} />
-      <p>受理、投递、应用、核对中及已替代分别呈现；恢复材料轮换不改变磁盘恢复材料。</p>
+      {readPolicy.data && loginOperation(readPolicy.data) && (
+        <Button
+          disabled={publication.locked || run.locked}
+          onClick={() => selectPolicy(readPolicy.data!)}
+        >
+          使用已核对授权版本
+        </Button>
+      )}
+      <p>授权、受理、应用和核对中分别呈现；后端仍会核验原运行是否可以替代。</p>
     </section>
   )
 }

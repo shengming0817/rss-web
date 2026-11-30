@@ -152,7 +152,7 @@ it('keeps protected reads on the fixed DA contract and forwards cancellation wit
     () => c.enterpriseDetail('rp:app', signal),
     () => c.applicationOperation(id, signal),
     () => c.exportOperation(id, signal),
-    () => c.templates(id, signal),
+    () => c.templates(id, { macosVersion: '15.0' }, signal),
   ]
   for (const read of reads) {
     request.mockClear()
@@ -278,4 +278,19 @@ it('refuses disclosure for another device, material version, or ordinary recover
       secret: 'synthetic-secret',
     }).client.reveal(device, id, 1, id, signal),
   ).rejects.toThrow()
+})
+
+it('forwards macOS parameters and rejects a malformed template response without retry', async () => {
+  const f = fixture({ operation: id, templates: [] })
+  await expect(
+    f.client.templates(
+      id,
+      { macosVersion: '15.0', profileUrl: 'https://da.example.test/profile' },
+      signal,
+    ),
+  ).rejects.toThrow()
+  expect(f.request.mock.calls[0]?.[0]).toMatchObject({
+    query: { macosVersion: '15.0', profileUrl: 'https://da.example.test/profile' },
+    signal,
+  })
 })

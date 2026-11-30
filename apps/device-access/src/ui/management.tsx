@@ -5,7 +5,7 @@ import type { DirectoryQuery } from '@rss/api/mdm-query'
 import type { Challenge } from '@rss/device-access/client'
 import { useDa } from '../context'
 import { useDirectory } from '../services/directory'
-import { useMutation } from '../services/mutation'
+import type { useMutation } from '../services/mutation'
 import { errorMessage, label } from '../services/status'
 import { DirectoryControls, ReadState } from './common'
 export function Catalog({
@@ -13,6 +13,8 @@ export function Catalog({
   load,
   onOpen,
   scope = '',
+  required = ['id'],
+  label: regionLabel = '目录结果',
 }: {
   columns: readonly string[]
   load: (
@@ -21,22 +23,25 @@ export function Catalog({
   ) => Promise<{ items: object[]; nextCursor: string | null }>
   onOpen: (row: Record<string, unknown>) => void
   scope?: string
+  required?: readonly string[]
+  label?: string
 }) {
   const directory = useDirectory(columns, 100, load, scope)
   return (
-    <>
+    <section aria-label={regionLabel}>
       <DirectoryControls directory={directory} />
       <ReadState {...directory} />
       {directory.data && (
-        <QueryRows items={directory.data.items} required={['id']} onOpen={onOpen} />
+        <QueryRows items={directory.data.items} required={required} onOpen={onOpen} />
       )}
-      <p>当前页 {directory.data?.items.length ?? 0} 条</p>
-    </>
+      {directory.data && <p role="status">当前页 {directory.data.items.length} 条</p>}
+    </section>
   )
 }
 /** Public diagnostics only; secrets are displayed exclusively by the disclosure component. */
 export function Facts({ value }: { value: unknown }) {
-  if (value === null || value === undefined) return <span>尚无当前观察</span>
+  if (value === undefined) return null
+  if (value === null) return <span>尚无当前观察</span>
   if (Array.isArray(value))
     return (
       <ul>
@@ -74,11 +79,18 @@ export function PurposeProof({
     [password, setPassword] = useState(''),
     [busy, setBusy] = useState(false),
     controller = useRef<AbortController | null>(null),
-    epoch = useRef(0)
+    epoch = useRef(0),
+    proofOwner = useRef<AbortController | null>(null)
   useEffect(() => {
     const clear = () => {
       epoch.current++
       controller.current?.abort()
+      if (proofOwner.current) {
+        void r.security
+          .cancel(proofOwner.current.signal)
+          .catch(() => setMessage('用途取消未确认，请重新核对认证状态。'))
+        proofOwner.current = null
+      }
       setPassword('')
       setBusy(false)
       setMessage('')
@@ -87,10 +99,16 @@ export function PurposeProof({
       if (document.hidden) clear()
     }
     document.addEventListener('visibilitychange', hide)
+    window.addEventListener('pagehide', clear)
     return () => {
       epoch.current++
       controller.current?.abort()
+      if (proofOwner.current) {
+        void r.security.cancel(proofOwner.current.signal).catch(() => undefined)
+        proofOwner.current = null
+      }
       document.removeEventListener('visibilitychange', hide)
+      window.removeEventListener('pagehide', clear)
     }
   }, [r])
   async function prove() {
@@ -100,7 +118,9 @@ export function PurposeProof({
     controller.current = c
     setBusy(true)
     try {
-      await r.security.prove(await begin(c.signal), c.signal)
+      const challenge = await begin(c.signal)
+      proofOwner.current = c
+      await r.security.prove(challenge, c.signal)
       if (current === epoch.current && !c.signal.aborted)
         setMessage('用途认证完成，请明确再次提交原请求。')
     } catch (e) {

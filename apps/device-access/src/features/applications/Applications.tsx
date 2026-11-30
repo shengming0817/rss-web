@@ -77,10 +77,11 @@ function EnterpriseEditor({
   const r = useDa(),
     [known, setKnown] = useState(initial),
     [observed, setObserved] = useState<EnterpriseDetail>(),
+    [recovered, setRecovered] = useState<unknown>(),
     [pending, setPending] = useState<EnterpriseChange | null>(null),
     [form] = Form.useForm<Values>(),
     kind = Form.useWatch('kind', form),
-    op = useMutation(`enterprise/${initial?.id ?? 'new'}`)
+    op = useMutation(`enterprise/${initial?.id ?? 'new'}`, { cas: true })
   const value =
     initial?.kind === 'relying_party'
       ? { ...initial.value, kind: initial.kind }
@@ -92,6 +93,14 @@ function EnterpriseEditor({
             principal: initial.value.person.principal,
           }
         : null
+  const reviewId =
+      known?.id ??
+      (pending?.configuration.kind === 'relying_party'
+        ? `rp:${pending.configuration.id}`
+        : pending?.configuration.kind === 'subject'
+          ? `subject:${pending.configuration.provider}:${pending.configuration.person.principal}`
+          : ''),
+    latest = useRead((signal) => r.client.enterpriseDetail(reviewId, signal), reviewId, false)
   async function save(v: Values) {
     const result = await op.run((operationId, signal) => {
       const configuration =
@@ -122,6 +131,24 @@ function EnterpriseEditor({
         }),
         operationId,
       }
+      if (body.configuration.kind === 'relying_party')
+        op.remember(
+          {
+            kind: 'application',
+            object: body.configuration.id,
+            revision: body.expectedRevision + 1,
+          },
+          `enterprise/rp:${body.configuration.id}`,
+        )
+      else if (body.configuration.kind === 'subject')
+        op.remember(
+          {
+            kind: 'enterprise',
+            object: `subject:${body.configuration.provider}:${body.configuration.person.principal}`,
+            revision: body.expectedRevision + 1,
+          },
+          `enterprise/subject:${body.configuration.provider}:${body.configuration.person.principal}`,
+        )
       setPending(body)
       return r.client.changeEnterprise(body, signal)
     })
@@ -132,21 +159,22 @@ function EnterpriseEditor({
     }
   }
   async function query() {
-    if (pending?.configuration.kind !== 'relying_party') return
-    const expected = pending
-    await op.query(
+    const expected = op.state.receipt
+    if (expected?.kind !== 'application') return
+    const value = await op.query(
       async (id, signal) => {
-        const v = await r.client.applicationOperation(id, signal)
-        if (
-          expected.configuration.kind !== 'relying_party' ||
-          v.applicationId !== expected.configuration.id ||
-          v.revision !== expected.expectedRevision + 1
-        )
+        const receipt = await r.client.applicationOperation(id, signal)
+        if (receipt.applicationId !== expected.object || receipt.revision !== expected.revision)
           throw new Error('Wrong original application')
-        return v
+        return receipt
       },
       () => true,
     )
+    if (value) {
+      setRecovered(value)
+      setPending(null)
+      saved()
+    }
   }
   return (
     <Modal open title="企业配置" footer={null} onCancel={close} destroyOnHidden>
@@ -157,7 +185,7 @@ function EnterpriseEditor({
             form={form}
             layout="vertical"
             onFinish={(v) => void save(v)}
-            disabled={op.locked || !!pending}
+            disabled={op.locked || !!pending || !!recovered}
             initialValues={{ kind: 'relying_party', enabled: false, capabilities: [], ...value }}
           >
             <Form.Item name="kind" label="配置种类">
@@ -205,7 +233,7 @@ function EnterpriseEditor({
           </Form>
           <Space>
             <Button
-              disabled={op.locked || op.state.review}
+              disabled={op.locked || op.state.review || !!recovered}
               onClick={() => {
                 if (pending) void save(form.getFieldsValue())
                 else form.submit()
@@ -213,13 +241,13 @@ function EnterpriseEditor({
             >
               明确保存企业配置
             </Button>
-            {known && (
+            {reviewId && (
               <Button
                 disabled={op.locked}
                 onClick={() =>
-                  void r.client
-                    .enterpriseDetail(known.id, new AbortController().signal)
-                    .then(setObserved)
+                  void latest.reload().then((value) => {
+                    if (value) setObserved(value)
+                  })
                 }
               >
                 读取当前配置以核对
@@ -229,6 +257,7 @@ function EnterpriseEditor({
               <Button
                 onClick={() => {
                   setKnown(observed)
+                  latest.reset()
                   setObserved(undefined)
                   setPending(null)
                   op.acceptRevision()
@@ -241,17 +270,22 @@ function EnterpriseEditor({
           {pending && op.state.state === 'idle' && !op.state.proof && !op.state.review && (
             <Button onClick={() => setPending(null)}>返回编辑草稿</Button>
           )}
+          <ReadState {...latest} />
           <PurposeProof
             mutation={op}
             begin={(signal) =>
               r.client.enterpriseChallenge({ ...pending!, operationId: op.state.id }, signal)
             }
           />
+          {recovered && (
+            <>
+              <Facts value={recovered} />
+              <Button onClick={close}>原操作已确认，返回目录</Button>
+            </>
+          )}
           <WriteStatus
             state={op.state}
-            {...(pending?.configuration.kind === 'relying_party'
-              ? { query: () => void query() }
-              : {})}
+            {...(op.state.receipt?.kind === 'application' ? { query: () => void query() } : {})}
           />
           {pending?.configuration.kind === 'subject' && op.state.state === 'unknown' && (
             <p>此宿主没有账户映射原回执查询；当前值不能证明原请求结果。</p>

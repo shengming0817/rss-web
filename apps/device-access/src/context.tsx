@@ -1,12 +1,35 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { SessionOwner, AuthenticationFlows } from '@rss/auth-core'
 import type { DeviceAccessClient, SecurityClient } from '@rss/device-access/client'
+export type ReceiptCoordinates =
+  | { kind: 'credential_policy'; object: string; version: string; revision: number }
+  | {
+      kind: 'credential_run'
+      object: string
+      policyVersion: string
+      bindingGeneration: number
+      action: 'verify' | 'rotate'
+    }
+  | { kind: 'grant'; object: string; expiresInSeconds: number }
+  | { kind: 'publication'; object: string; version: string; revision: number }
+  | { kind: 'application'; object: string; revision: number }
+  | { kind: 'enterprise'; object: string; revision: number }
+  | {
+      kind: 'binding'
+      object: string
+      revision: number
+      instance?: string
+      principal?: string
+      policy?: string
+    }
 export interface WriteState {
   id: string
   state: 'idle' | 'busy' | 'unknown' | 'accepted'
   message: string
   proof: boolean
   review: boolean
+  receipt?: ReceiptCoordinates | undefined
+  object?: string | undefined
 }
 export interface DaRuntime {
   session: SessionOwner

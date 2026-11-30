@@ -9,6 +9,7 @@ export function errorMessage(e: unknown): string {
   }
   if (e instanceof CapabilityUnavailable) return '当前浏览器不支持所需认证能力。'
   if (isRssApiError(e)) {
+    if (e.cause === 'client') return '输入不符合当前接口要求，请核对字段后明确提交。'
     if (e.cause === 'aborted') return '操作已取消；已发出的写入结果仍需核对。'
     if (e.cause === 'wire') {
       if (e.status === 401) return '会话已失效，请重新登录。'

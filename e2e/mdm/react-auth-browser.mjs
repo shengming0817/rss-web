@@ -155,7 +155,14 @@ try {
   )
   await page.getByRole('button', { name: '使用本机 SSO 登录', exact: true }).click()
   const nativeResult = await nativeBegin
-  assert(nativeResult.status() >= 400, 'unregistered binding unexpectedly authenticated')
+  assert(
+    nativeResult.status() === 401,
+    'unregistered binding must be denied by the configured PSSO owner',
+  )
+  assert(
+    (await nativeResult.json()).code === 'invalid_identity',
+    'unexpected native binding denial',
+  )
   await page.getByRole('button', { name: '登录', exact: true }).waitFor({ state: 'visible' })
   assert(!new URL(page.url()).pathname.endsWith('/setup'))
   phase = 'login-success'

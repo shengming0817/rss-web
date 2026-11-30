@@ -204,12 +204,9 @@ function createRuntime(
     appleBridgeUrl,
     platformSsoLogin(bindingId: string, signal: AbortSignal) {
       if (management) return Promise.reject(new Error('Business tenant required'))
-      return owner.loginExternal(tenant, async (assertCurrent) => {
-        assertCurrent()
-        if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
-        await platformSsoLogin(mdm, tenant, bindingId, signal, assertCurrent)
-        if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
-      })
+      return owner.loginExternal(tenant, signal, (assertCurrent) =>
+        platformSsoLogin(mdm, tenant, bindingId, signal, assertCurrent),
+      )
     },
     administration() {
       const state = owner.getSnapshot()

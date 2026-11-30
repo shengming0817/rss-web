@@ -405,10 +405,15 @@ it('restores and rotates a real session when the host has no navigation context'
 it('accepts native authentication only through the existing Cookie reader and fences tenant changes', async () => {
   const { owner, port } = fixture(),
     proof = deferred<void>()
-  const authentication = owner.loginExternal(tenant, async (assertCurrent) => {
-    await proof.promise
-    assertCurrent()
-  })
+  const authentication = owner.loginExternal(
+    tenant,
+    new AbortController().signal,
+    async (assertCurrent) => {
+      await proof.promise
+      assertCurrent()
+      return { sessionId, principalId: principal }
+    },
+  )
   await Promise.resolve()
   expect(owner.getSnapshot().status).toBe('checking')
   expect(port.check).not.toHaveBeenCalled()
@@ -421,10 +426,15 @@ it('accepts native authentication only through the existing Cookie reader and fe
   })
   expect(port.check).toHaveBeenCalledOnce()
   const late = deferred<void>()
-  const attempt = owner.loginExternal(tenant, async (assertCurrent) => {
-    await late.promise
-    assertCurrent()
-  })
+  const attempt = owner.loginExternal(
+    tenant,
+    new AbortController().signal,
+    async (assertCurrent) => {
+      await late.promise
+      assertCurrent()
+      return { sessionId, principalId: principal }
+    },
+  )
   await Promise.resolve()
   const rejected = expect(attempt).rejects.toThrow('abandoned')
   const switched = owner.switchTenant(other)
@@ -437,8 +447,48 @@ it('accepts native authentication only through the existing Cookie reader and fe
 it('does not accept a native protocol acknowledgement without a confirmed Identity Cookie', async () => {
   const { owner, port } = fixture()
   vi.mocked(port.check).mockRejectedValue('401')
-  const authenticate = vi.fn(async () => {})
-  await expect(owner.loginExternal(tenant, authenticate)).rejects.toBe('401')
+  const authenticate = vi.fn(async () => ({ sessionId, principalId: principal }))
+  await expect(
+    owner.loginExternal(tenant, new AbortController().signal, authenticate),
+  ).rejects.toBe('401')
   expect(authenticate).toHaveBeenCalledOnce()
   expect(owner.getSnapshot().status).toBe('anonymous')
 })
+
+it('rejects native admission when cancellation occurs while checking the Cookie', async () => {
+  const { owner, port } = fixture(),
+    cookie = deferred<SessionEnvelope>(),
+    abort = new AbortController()
+  vi.mocked(port.check).mockReturnValue(cookie.promise)
+  const attempt = owner.loginExternal(tenant, abort.signal, async () => ({
+    sessionId,
+    principalId: principal,
+  }))
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(port.check).toHaveBeenCalledOnce()
+  abort.abort()
+  const rejected = expect(attempt).rejects.toThrow('cancelled')
+  cookie.resolve(envelope())
+  await rejected
+  expect(owner.getSnapshot().status).not.toBe('authenticated')
+  expect(port.context).not.toHaveBeenCalled()
+})
+it.each(['principal', 'session'] as const)(
+  'rejects a %s Cookie changed by another tab after native completion',
+  async (field) => {
+    const { owner, port } = fixture(),
+      changed = envelope()
+    if (field === 'principal') changed.identity = { ...changed.identity, principalId: other }
+    else changed.session = { ...changed.session, id: other }
+    vi.mocked(port.check).mockResolvedValue(changed)
+    await expect(
+      owner.loginExternal(tenant, new AbortController().signal, async () => ({
+        sessionId,
+        principalId: principal,
+      })),
+    ).rejects.toThrow('Cookie changed')
+    expect(owner.getSnapshot().status).not.toBe('authenticated')
+    expect(port.context).not.toHaveBeenCalled()
+  },
+)

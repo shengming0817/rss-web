@@ -363,24 +363,37 @@ export function createSession(
       })
     },
     /** A host's native authentication creates the same Cookie; this owner serializes admission. */
-    loginExternal(tenant: string, authenticate: (assertCurrent: () => void) => Promise<void>) {
+    loginExternal(
+      tenant: string,
+      signal: AbortSignal,
+      authenticate: (
+        assertCurrent: () => void,
+      ) => Promise<{ sessionId: string; principalId: string }>,
+    ) {
       const boundPage = page,
         selected = selection
       return serial(async () => {
         if (disposed || page !== boundPage || selection !== selected)
           throw new Error('Operation abandoned')
+        if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
         clear()
         publish({ tenant, status: 'checking', logoutOutcome: 'idle' })
         const expected = generation
         const assertCurrent = () => {
           assertLive(expected)
           if (page !== boundPage || selection !== selected) throw new Error('Operation abandoned')
+          if (signal.aborted) throw new DOMException('Authentication cancelled', 'AbortError')
         }
         try {
-          await authenticate(assertCurrent)
+          const native = await authenticate(assertCurrent)
           assertCurrent()
           const envelope = await port.check(tenant)
           assertCurrent()
+          if (
+            envelope.session.id !== native.sessionId ||
+            envelope.identity.principalId !== native.principalId
+          )
+            throw new Error('Native authentication Cookie changed')
           accept(tenant, envelope, expected)
           if (state.status === 'authenticated') await loadContext()
         } catch (error) {

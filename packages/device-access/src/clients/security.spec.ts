@@ -180,3 +180,62 @@ it('cancels stale external challenges and prevents remove after a cancelled proo
   await expect(remove).rejects.toMatchObject({ reason: 'cancelled' })
   expect(f.calls.some((o) => o.path.endsWith('/remove'))).toBe(false)
 })
+it('cancels only the purpose grant owned by the departing component', async () => {
+  const f = fixture()
+  browser()
+  const first = new AbortController(),
+    second = new AbortController()
+  f.replies.push({ expiresAt: 9999999999 }, { cancelled: true })
+  await f.client.prove(challenge(c()), first.signal)
+  await f.client.cancel(second.signal)
+  expect(f.calls).toHaveLength(1)
+  await f.client.cancel(first.signal)
+  expect(f.calls[1]?.path).toBe('/api/v1/identity/tenants/{tenant}/webauthn/operation/cancel')
+  await f.client.cancel(first.signal)
+  expect(f.calls).toHaveLength(2)
+})
+it('serializes late grant cancellation before a new purpose finish, retaining failed cancellation', async () => {
+  browser()
+  let resolveCancel!: (value: unknown) => void,
+    cancelFailed = true
+  const calls: RequestOptions<unknown>[] = []
+  const client = createSecurityClient(
+    {
+      request: async (o: RequestOptions<unknown>) => {
+        calls.push(o)
+        if (o.path.endsWith('/operation/cancel')) {
+          if (cancelFailed) {
+            cancelFailed = false
+            throw new Error('cancel not confirmed')
+          }
+          return o.decode(
+            await new Promise((resolve) => {
+              resolveCancel = resolve
+            }),
+          )
+        }
+        return o.decode({ expiresAt: 9999999999 })
+      },
+    } as HttpTransport,
+    tenant,
+  )
+  const a = new AbortController(),
+    b = new AbortController()
+  await client.prove(challenge(c()), a.signal)
+  await expect(client.cancel(a.signal)).rejects.toThrow('cancel not confirmed')
+  const pending = client.cancel(a.signal)
+  const unowned = '33333333-3333-4333-8333-333333333333'
+  await expect(client.prove(challenge({ ...c(), id: unowned }), b.signal)).rejects.toMatchObject({
+    reason: 'busy',
+  })
+  expect(
+    calls.some(
+      (o) => o.path.endsWith('/{ceremony}/cancel') && o.pathParams?.['ceremony'] === unowned,
+    ),
+  ).toBe(true)
+  expect(calls.filter((o) => o.path.endsWith('/authenticate/finish'))).toHaveLength(1)
+  resolveCancel({ cancelled: true })
+  await pending
+  await client.prove(challenge(c()), b.signal)
+  expect(calls.filter((o) => o.path.endsWith('/authenticate/finish'))).toHaveLength(2)
+})

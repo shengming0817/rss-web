@@ -148,7 +148,7 @@ export function createDemoServer() {
       if (scenario === 'unavailable') return fail(503, 'service_unavailable')
       if (method !== 'GET') {
         if (session.reader || scenario === 'readonly') return fail(403, 'permission_denied')
-        if (scenario === 'conflict') return fail(409, 'conflict')
+        if (scenario === 'conflict') return fail(409, 'operation_conflict')
         if (scenario === 'stepup') return fail(403, 'reauthentication_required')
       }
       const directory = (items: object[]) =>
@@ -168,7 +168,7 @@ export function createDemoServer() {
           ? config[2]
             ? ok({ items: [value], nextCursor: null })
             : ok(value)
-          : fail(404, 'not_found')
+          : fail(404, 'inventory_not_found')
       }
       const operation = path.match(/\/da\/admin\/configuration-operations\/([^/]+)$/)
       if (operation && method === 'GET')
@@ -189,7 +189,7 @@ export function createDemoServer() {
           publication: Publication
         }
         if (configurations.get(v.publication.id)?.revision !== (v.expectedRevision || undefined))
-          return fail(409, 'conflict')
+          return fail(409, 'operation_conflict')
         configurations.set(v.publication.id, v.publication)
         operations.set(v.operationId, v.publication)
         return scenario === 'unknown' ? fail(503, 'service_unavailable') : ok(v.publication)
@@ -228,10 +228,10 @@ export function createDemoServer() {
       if (rp && method === 'GET')
         return enterprise.has(decodeURIComponent(rp[1]!))
           ? ok(enterprise.get(decodeURIComponent(rp[1]!)))
-          : fail(404, 'not_found')
+          : fail(404, 'inventory_not_found')
       const device = path.match(/\/da\/admin\/devices\/([^/]+)\/(status|reports|inventory)$/)
       if (device && method === 'GET') {
-        if (device[1] !== DEVICE) return fail(404, 'not_found')
+        if (device[1] !== DEVICE) return fail(404, 'inventory_not_found')
         if (device[2] === 'status') return ok(null)
         if (device[2] === 'reports') return ok({ items: [], nextCursor: null })
         return fail(503, 'service_unavailable')
@@ -241,7 +241,7 @@ export function createDemoServer() {
         return directory([...bindings.values()].filter((v) => v.device === bindingList[1]))
       if (/\/devices\/[^/]+\/device-access\/materials$/.test(path) && method === 'GET')
         return directory([])
-      return fail(501, 'action_not_supported')
+      return fail(400, 'action_not_supported')
     },
   }
 }

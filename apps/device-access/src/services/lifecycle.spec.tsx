@@ -5,6 +5,10 @@ import { decodeMdmError } from '@rss/api/mdm'
 import { createSession, type AuthPort } from '@rss/auth-core'
 import { CapabilityUnavailable, CredentialWriteNotDispatched } from '@rss/device-access/model'
 import { DaContext, type DaRuntime } from '../context'
+import { Presentation } from '@rss/core'
+import { BindingPanel } from '../features/computers/Bindings'
+import { RecoveryPanel } from '../features/computers/Recovery'
+import { PurposeProof } from '../ui/management'
 import { useRead } from './read'
 import { useMutation } from './mutation'
 import { useDirectory } from './directory'
@@ -40,6 +44,7 @@ afterEach(async () => {
   runtime.session.dispose()
   host.remove()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 async function render(child: ReturnType<typeof h>) {
   await act(async () => root.render(h(DaContext.Provider, { value: runtime }, child)))
@@ -117,7 +122,7 @@ it('locks unknown writes across remounts, keeps missing receipts unknown and req
 it('keeps reauthentication explicit, fences cancelled writes and requires CAS review', async () => {
   let op!: ReturnType<typeof useMutation>
   function Probe() {
-    op = useMutation('configuration')
+    op = useMutation('configuration', { cas: true })
     return null
   }
   await render(h(Probe))
@@ -228,4 +233,329 @@ it('presents closed errors and distinguishes unknown delivery from a ceremony no
   expect(label('offline_pending')).toBe('离线待应用')
   expect(label(null)).toBe('未观察')
   expect(label('new-reason')).toBe('new-reason')
+})
+it('retains exact receipt coordinates without retaining a request body or secrets after remount', async () => {
+  let op!: ReturnType<typeof useMutation>
+  function Probe() {
+    op = useMutation('publication', { cas: true })
+    return null
+  }
+  await render(h(Probe))
+  const coordinates = { kind: 'publication' as const, object: id, version: id, revision: 2 }
+  await act(async () => {
+    await op.run(async () => {
+      op.remember(coordinates)
+      throw { cause: 'transport' }
+    })
+  })
+  await render(h('div'))
+  await render(h(Probe))
+  expect(op.state.receipt).toEqual(coordinates)
+  await act(async () => {
+    await op.query(async () => {
+      throw new Error('wrong original coordinates')
+    })
+  })
+  expect(op.state.state).toBe('unknown')
+  await act(async () => {
+    await op.query(
+      async () => coordinates,
+      () => true,
+    )
+  })
+  expect(op.state.state).toBe('idle')
+  expect(op.state.message).not.toContain('已完成')
+})
+
+it('cancels a successful purpose grant on page hiding and cancels a late challenge before proof', async () => {
+  const cancel = vi.fn(async () => {}),
+    prove = vi.fn(async (_challenge: unknown, _signal: AbortSignal) => {})
+  runtime.security = { cancel, prove } as unknown as DaRuntime['security']
+  let late = deferred<Parameters<DaRuntime['security']['prove']>[0]>()
+  const begin = vi.fn(() => late.promise)
+  function Probe() {
+    const mutation = { state: { proof: true } } as ReturnType<typeof useMutation>
+    return h(PurposeProof, { mutation, begin })
+  }
+  const click = async () => {
+    await act(async () => {
+      host.querySelector('button')!.click()
+    })
+  }
+  const hidden = () => {
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+  await render(h(Probe))
+  await click()
+  const challenge = { id, options: { publicKey: { challenge: 'AQID' } }, expiresAt: 9999999999 }
+  await act(async () => {
+    late.resolve(challenge)
+  })
+  expect(prove).toHaveBeenCalledOnce()
+  const owner = prove.mock.calls[0]?.[1]
+  await act(async () => hidden())
+  expect(cancel).toHaveBeenCalledWith(owner)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await render(h('div'))
+  late = deferred()
+  await render(h(Probe))
+  await click()
+  await act(async () => hidden())
+  await act(async () => {
+    late.resolve(challenge)
+  })
+  const lateOwner = prove.mock.calls[1]?.[1]
+  expect(lateOwner?.aborted).toBe(true)
+  expect(host.textContent).not.toContain('用途认证完成')
+})
+
+it.each(['accepted', 'pending_application', 'unchanged'] as const)(
+  'recovers a rejected authorization and prepares a safe follow-up from %s',
+  async (currentState) => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    const policy = {
+      id,
+      version: id,
+      revision: 3,
+      device: id,
+      enabled: true,
+      notBefore: 1,
+      expiresAt: 9999999999,
+      runLifetimeSeconds: 300,
+      operation: {
+        kind: 'verify_rss_login' as const,
+        binding: id,
+        bindingGeneration: 2,
+        sid: 'S-1-5-21-1',
+      },
+    }
+    let publications = 0
+    const publishCredentialPolicy = vi.fn(async (_device: string, value: object) => {
+      if (publications++ === 0) throw decodeMdmError(400, { code: 'malformed_request' })
+      return value
+    })
+    const requestCredential = vi.fn(
+      async (_device: string, request: { operationId: string; replaces: string | null }) => ({
+        device: id,
+        request,
+        receivedAt: null,
+        receipt: null,
+        state: currentState,
+      }),
+    )
+    runtime.client = {
+      materials: async () => ({ items: [], nextCursor: null }),
+      binding: async () => ({
+        id,
+        bindingGeneration: 2,
+        account: { platform: 'windows', sid: 'S-1-5-21-1' },
+      }),
+      publishCredentialPolicy,
+      credentialPolicy: async () => policy,
+      requestCredential,
+      credentialOperation: async (_device: string, operationId: string) => ({
+        device: id,
+        request: {
+          operationId,
+          bindingId: id,
+          bindingGeneration: 2,
+          policyVersion: id,
+          action: 'verify',
+          replaces: null,
+        },
+        receivedAt: 1,
+        receipt: null,
+        state: currentState,
+      }),
+    } as unknown as DaRuntime['client']
+    await render(h(Presentation, null, h(RecoveryPanel, { device: id })))
+    async function input(selector: string, value: string) {
+      await act(async () => {
+        const node = host.querySelector<HTMLInputElement>(selector)!
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value)
+        node.dispatchEvent(new Event('input', { bubbles: true }))
+        node
+          .closest('form')!
+          .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+    }
+    const button = (text: string) =>
+      Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === text)!
+    await input('#da-credential-binding', id)
+    await act(async () => {
+      button('明确发布凭据授权版本').click()
+    })
+    expect(button('修改被拒绝的授权草稿')).toBeDefined()
+    await act(async () => {
+      button('修改被拒绝的授权草稿').click()
+    })
+    expect(host.querySelector<HTMLInputElement>('#da-credential-binding')?.disabled).toBe(false)
+    await input('#da-existing-credential-version', id)
+    await act(async () => {
+      button('使用已核对授权版本').click()
+    })
+    await act(async () => {
+      button('明确发起凭据操作').click()
+    })
+    expect(requestCredential).toHaveBeenCalledOnce()
+    await act(async () => {
+      button('读取原回执并准备核验').click()
+    })
+    expect(requestCredential).toHaveBeenCalledOnce()
+    expect(button('明确发布凭据授权版本').disabled).toBe(false)
+    expect(host.textContent).toContain('下一修订 1')
+    const originalId = requestCredential.mock.calls[0]![1].operationId
+    expect(host.querySelector<HTMLInputElement>('#da-credential-replaces')!.value).toBe(
+      currentState === 'unchanged' ? '' : originalId,
+    )
+    await act(async () => {
+      button('明确发布凭据授权版本').click()
+    })
+    const nextPolicy = publishCredentialPolicy.mock.calls[1]![1] as { id: string; revision: number }
+    expect(nextPolicy.id).not.toBe(policy.id)
+    expect(nextPolicy.revision).toBe(1)
+    await act(async () => {
+      button('明确发起凭据操作').click()
+    })
+    expect(requestCredential).toHaveBeenCalledTimes(2)
+    expect(requestCredential.mock.calls[1]![1].replaces).toBe(
+      currentState === 'unchanged' ? null : originalId,
+    )
+    vi.unstubAllGlobals()
+  },
+)
+
+it('keeps a newly created object locked when reopened by its directory identity', async () => {
+  let op!: ReturnType<typeof useMutation>
+  function Probe({ object }: { object: string }) {
+    op = useMutation(object, { cas: true })
+    return null
+  }
+  await render(h(Probe, { object: 'configuration/new' }))
+  await act(async () => {
+    await op.run(async () => {
+      op.remember(
+        { kind: 'publication', object: id, version: id, revision: 1 },
+        `configuration/${id}`,
+      )
+      throw { cause: 'transport' }
+    })
+  })
+  const original = op.state.id
+  await render(h('div'))
+  await render(h(Probe, { object: `configuration/${id}` }))
+  expect(op.state.id).toBe(original)
+  expect(op.locked).toBe(true)
+  const write = vi.fn(async () => true)
+  await act(async () => {
+    await op.run(write)
+  })
+  expect(write).not.toHaveBeenCalled()
+})
+it('settles offboarding by the exact target phases and requires explicit reconciliation after a lost response', async () => {
+  vi.stubGlobal('matchMedia', () => ({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }))
+  const target = 'abcdefab-abcd-4abc-8abc-abcdefabcdef'
+  const operation = {
+    operationId: id,
+    identity: 'failed',
+    idp: [{ id: target, account: 'failed', sessions: 'pending' }],
+  }
+  let lost = true,
+    accountPhase = 'failed'
+  const offboardingIdp = vi.fn(
+    async (
+      _device: string,
+      _id: string,
+      body: { kind: string; target: string; action?: string },
+    ) => {
+      if (body.kind === 'execute' && lost) {
+        lost = false
+        throw { cause: 'transport' }
+      }
+      if (body.kind === 'execute') accountPhase = 'confirmed'
+      return {
+        operation: {
+          ...operation,
+          idp: [
+            {
+              id: body.target,
+              account: body.kind === 'execute' ? 'confirmed' : 'failed',
+              sessions: 'pending',
+            },
+          ],
+        },
+      }
+    },
+  )
+  const offboardingIdentity = vi.fn(async () => ({ operation }))
+  runtime.client = {
+    bindings: async () => ({ items: [], nextCursor: null }),
+    bindingOperation: async () => ({ serverState: 'revoked' }),
+    execution: async () => null,
+    offboarding: async () => ({
+      operation: {
+        ...operation,
+        idp: [{ id: target, account: accountPhase, sessions: 'pending' }],
+      },
+    }),
+    offboardingIdentity,
+    offboardingIdp,
+  } as unknown as DaRuntime['client']
+  await render(h(Presentation, null, h(BindingPanel, { device: id })))
+  async function submit(selector: string, value: string) {
+    await act(async () => {
+      const input = host.querySelector<HTMLInputElement>(selector)!
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+  }
+  const button = (text: string) =>
+    Array.from(host.querySelectorAll('button')).find((b) => b.textContent?.trim() === text)!
+  await submit('#da-original-binding-operation', id)
+  await act(async () => {
+    button('执行 Identity 处置').click()
+  })
+  expect(button('执行 Identity 处置').disabled).toBe(false)
+  await act(async () => {
+    button('执行 Identity 处置').click()
+  })
+  expect(offboardingIdentity).toHaveBeenCalledTimes(2)
+  await submit('#da-offboarding-idp-target', target)
+  await act(async () => {
+    button('disable_account').click()
+  })
+  expect(button('disable_account').disabled).toBe(true)
+  await submit('#da-offboarding-idp-target', target.toUpperCase())
+  expect(button('disable_account').disabled).toBe(true)
+  await act(async () => {
+    button('核对 IdP 目标处置').click()
+  })
+  expect(button('disable_account').disabled).toBe(false)
+  await act(async () => {
+    button('disable_account').click()
+  })
+  expect(button('disable_account').disabled).toBe(true)
+  expect(button('revoke_sessions').disabled).toBe(false)
+  await submit('#da-offboarding-idp-target', '33333333-3333-4333-8333-333333333333')
+  await submit('#da-offboarding-idp-target', target)
+  expect(button('disable_account').disabled).toBe(true)
+  expect(offboardingIdp.mock.calls.map((call) => call[2].kind)).toEqual([
+    'execute',
+    'reconcile',
+    'execute',
+  ])
 })

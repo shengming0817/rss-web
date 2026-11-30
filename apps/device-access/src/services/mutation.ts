@@ -1,15 +1,19 @@
 import { isRssApiError } from '@rss/api/identity'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { identityKey, useDa, useIdentity } from '../context'
+import { identityKey, useDa, useIdentity, type ReceiptCoordinates } from '../context'
 import { errorMessage, needsProof, uncertain } from './status'
 export type { WriteState } from '../context'
 const notifications = new WeakMap<object, { version: number; listeners: Set<() => void> }>()
 /** This registry contains operation locators only. Reloads and remounts cannot unlock unknown writes. */
-export function useMutation(key: string) {
+export function useMutation(key: string, options: { cas?: boolean } = {}) {
   const r = useDa()
   useIdentity()
   const identity = identityKey(r.session),
-    scope = `${identity}/${key}`
+    unresolved = [...r.writes.entries()].find(
+      ([scope, value]) =>
+        scope.startsWith(`${identity}/`) && value.object === key && value.state !== 'idle',
+    ),
+    scope = unresolved?.[0] ?? `${identity}/${key}`
   const active = useRef(scope)
   active.current = scope
   const lifetime = useRef(0),
@@ -41,8 +45,11 @@ export function useMutation(key: string) {
   }
   const entry = state
   useEffect(() => {
-    if (entry.state === 'idle' && entry.proof) {
+    if (entry.state === 'idle' && (entry.proof || entry.review)) {
+      // Remount starts a fresh draft only after a definite rejection. Unknown writes stay locked.
       entry.proof = false
+      entry.review = false
+      entry.receipt = undefined
       entry.id = ''
       update()
     }
@@ -59,7 +66,7 @@ export function useMutation(key: string) {
   )
   async function run<T>(
     work: (id: string, signal: AbortSignal) => Promise<T>,
-    retain = false,
+    retain: boolean | ((value: T) => boolean) = false,
   ): Promise<T | undefined> {
     if (
       !identity ||
@@ -71,7 +78,12 @@ export function useMutation(key: string) {
     )
       return
     const version = lifetime.current
-    entry.id = entry.proof && entry.id ? entry.id : crypto.randomUUID()
+    const nextId = entry.proof && entry.id ? entry.id : crypto.randomUUID()
+    if (nextId !== entry.id) {
+      entry.receipt = undefined
+      entry.object = undefined
+    }
+    entry.id = nextId
     entry.state = 'busy'
     entry.message = ''
     entry.proof = false
@@ -84,7 +96,7 @@ export function useMutation(key: string) {
         entry.state = 'unknown'
         return
       }
-      entry.state = retain ? 'accepted' : 'idle'
+      entry.state = (typeof retain === 'function' ? retain(value) : retain) ? 'accepted' : 'idle'
       entry.message = '请求已确认；设备效果仍由实际观察决定。'
       return value
     } catch (error) {
@@ -92,7 +104,7 @@ export function useMutation(key: string) {
       if (live(scope, version)) {
         entry.message = errorMessage(error)
         entry.proof = needsProof(error)
-        entry.review = isRssApiError(error) && error.status === 409
+        entry.review = !!options.cas && isRssApiError(error) && error.status === 409
       }
       return undefined
     } finally {
@@ -127,7 +139,7 @@ export function useMutation(key: string) {
       }
       entry.state = settled(value) ? 'idle' : 'accepted'
       entry.message = settled(value)
-        ? '原操作已确认完成，可以明确开始新编辑。'
+        ? '原操作已核对，可以明确开始后续操作。'
         : '原操作已查到；请核对各阶段结果。'
       return value
     } catch (error) {
@@ -142,6 +154,14 @@ export function useMutation(key: string) {
   }
   return {
     state: entry,
+    remember: (coordinates: ReceiptCoordinates, objectKey?: string) => {
+      if (entry.state !== 'busy' || !identity || identityKey(r.session) !== identity)
+        throw new Error('No active original request')
+      if (entry.receipt && JSON.stringify(entry.receipt) !== JSON.stringify(coordinates))
+        throw new Error('Original receipt coordinates changed')
+      entry.receipt = Object.freeze({ ...coordinates })
+      entry.object = objectKey
+    },
     run,
     query,
     acceptRevision: () => {

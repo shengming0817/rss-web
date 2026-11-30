@@ -83,9 +83,10 @@ function ConfigurationEditor({
   const r = useDa(),
     [known, setKnown] = useState(initial),
     [observed, setObserved] = useState<Publication>(),
+    [recovered, setRecovered] = useState<Publication>(),
     [pending, setPending] = useState<ConfigurationChange | null>(null),
     [form] = Form.useForm<Values>(),
-    op = useMutation(`configuration/${initial?.id ?? 'new'}`)
+    op = useMutation(`configuration/${initial?.id ?? 'new'}`, { cas: true })
   const target = Form.useWatch('target', form),
     windows = Form.useWatch('windows', form),
     mac = Form.useWatch('mac', form),
@@ -101,6 +102,8 @@ function ConfigurationEditor({
       `${initial?.id}/${historyCursor}`,
       !!initial && !!historyCursor,
     )
+  const reviewId = known?.id ?? pending?.publication.id ?? '',
+    latest = useRead((signal) => r.client.configuration(reviewId, signal), reviewId, false)
   async function save(v: Values) {
     await op
       .run((operationId, signal) => {
@@ -118,7 +121,9 @@ function ConfigurationEditor({
                   v.target === 'device'
                     ? { kind: 'device' as const, device: v.device }
                     : { kind: 'tenant_default' as const },
-                managedFields: v.managedFields,
+                managedFields: (['mac', 'windows'] as const).filter((field) =>
+                  v.managedFields.includes(field),
+                ),
                 configuration: {
                   enabled: v.loginEnabled,
                   selfEnrollment: v.selfEnrollment,
@@ -143,6 +148,15 @@ function ConfigurationEditor({
                 },
               },
             }
+        op.remember(
+          {
+            kind: 'publication',
+            object: body.publication.id,
+            version: body.publication.version,
+            revision: body.expectedRevision + 1,
+          },
+          `configuration/${body.publication.id}`,
+        )
         setPending(body)
         return r.client.publish(body, signal)
       })
@@ -155,28 +169,25 @@ function ConfigurationEditor({
       })
   }
   async function query() {
+    const expected = op.state.receipt
+    if (expected?.kind !== 'publication') return
     const value = await op.query(
       async (id, signal) => {
         const value = await r.client.configurationOperation(id, signal)
         if (
-          pending &&
-          (value.id !== pending.publication.id ||
-            value.version !== pending.publication.version ||
-            value.revision !== pending.expectedRevision + 1)
+          value.id !== expected.object ||
+          value.version !== expected.version ||
+          value.revision !== expected.revision
         )
           throw new Error('Wrong original publication')
         return value
       },
       () => true,
     )
-    if (
-      value &&
-      pending &&
-      value.id === pending.publication.id &&
-      value.version === pending.publication.version
-    ) {
+    if (value) {
       setKnown(value)
       setPending(null)
+      setRecovered(value)
       saved()
     }
   }
@@ -209,13 +220,14 @@ function ConfigurationEditor({
           registrationGraceSeconds: m?.registrationGraceSeconds ?? null,
           maintenanceAccounts: m?.maintenanceAccounts ?? [],
         }}
-        disabled={op.locked || !!pending}
+        disabled={op.locked || !!pending || !!recovered}
       >
         <Form.Item name="id" label="配置 ID" rules={[{ required: true }]}>
           <Input disabled={!!known || !!pending || op.locked} />
         </Form.Item>
         <Form.Item name="target" label="分配目标">
           <Select
+            disabled={!!known || !!pending || op.locked || !!recovered}
             options={[
               { value: 'tenant_default', label: '租户默认' },
               { value: 'device', label: '指定 DA 设备' },
@@ -224,7 +236,7 @@ function ConfigurationEditor({
         </Form.Item>
         {target === 'device' && (
           <Form.Item name="device" label="DA 设备 UUID" rules={[{ required: true }]}>
-            <Input />
+            <Input disabled={!!known || !!pending || op.locked || !!recovered} />
           </Form.Item>
         )}
         <Form.Item
@@ -259,7 +271,7 @@ function ConfigurationEditor({
           </Form.Item>
         )}
         <Form.Item name="managedFields" label="授权强制管理的配置组">
-          <Checkbox.Group options={['windows', 'mac']} />
+          <Checkbox.Group options={['mac', 'windows']} />
         </Form.Item>
         <Form.Item name="mac" label="配置 macOS Platform SSO" valuePropName="checked">
           <Switch />
@@ -305,7 +317,7 @@ function ConfigurationEditor({
       <Space>
         <Button
           type="primary"
-          disabled={op.locked || op.state.review}
+          disabled={op.locked || op.state.review || !!recovered}
           onClick={() => {
             if (pending) void save(form.getFieldsValue())
             else form.submit()
@@ -317,11 +329,11 @@ function ConfigurationEditor({
           <Button onClick={() => setPending(null)}>结束本次草稿</Button>
         )}
         <Button
-          disabled={op.locked}
+          disabled={op.locked || !reviewId}
           onClick={() =>
-            void r.client
-              .configuration(known?.id ?? form.getFieldValue('id'), new AbortController().signal)
-              .then(setObserved)
+            void latest.reload().then((value) => {
+              if (value) setObserved(value)
+            })
           }
         >
           读取最新版本以核对
@@ -330,6 +342,11 @@ function ConfigurationEditor({
           <Button
             onClick={() => {
               setKnown(observed)
+              form.setFieldsValue({
+                target: observed.target.kind,
+                device: observed.target.kind === 'device' ? observed.target.device : '',
+              })
+              latest.reset()
               setObserved(undefined)
               setPending(null)
               op.acceptRevision()
@@ -339,6 +356,7 @@ function ConfigurationEditor({
           </Button>
         )}
       </Space>
+      <ReadState {...latest} />
       <PurposeProof
         mutation={op}
         begin={(signal) =>
@@ -346,6 +364,12 @@ function ConfigurationEditor({
         }
       />
       <WriteStatus state={op.state} query={() => void query()} />
+      {recovered && (
+        <>
+          <Facts value={recovered} />
+          <Button onClick={close}>原操作已确认，返回目录</Button>
+        </>
+      )}
       {observed && <Facts value={observed} />}
       <p>当前修订 {known?.revision ?? 0}；发布受理不证明设备已应用。</p>
       <details>
@@ -369,7 +393,17 @@ function ConfigurationExport({ publication }: { publication: Publication }) {
     [lifetime, setLifetime] = useState(3600),
     [delivery, setDelivery] = useState<'da' | 'managed_mandatory'>('da'),
     [value, setValue] = useState<unknown>(),
+    [macosVersion, setMacosVersion] = useState(''),
+    [profileUrl, setProfileUrl] = useState(''),
     op = useMutation(`configuration-export/${publication.id}/${publication.version}`)
+  const templateOptions = publication.configuration.mac
+    ? { macosVersion, ...(profileUrl ? { profileUrl } : {}) }
+    : {}
+  const templates = useRead(
+    (signal) => r.client.templates(op.state.id, templateOptions, signal),
+    `${op.state.id}/${macosVersion}/${profileUrl}`,
+    false,
+  )
   return (
     <section>
       <h2>导出签名配置</h2>
@@ -418,14 +452,30 @@ function ConfigurationExport({ publication }: { publication: Publication }) {
         }
       />
       <Facts value={value} />
+      {publication.configuration.mac && (
+        <>
+          <Input
+            aria-label="目标 macOS 版本"
+            value={macosVersion}
+            onChange={(event) => setMacosVersion(event.target.value)}
+          />
+          <Input
+            aria-label="原生配置分发 URL（可选）"
+            value={profileUrl}
+            onChange={(event) => setProfileUrl(event.target.value)}
+          />
+        </>
+      )}
       <Button
-        disabled={!op.state.id}
-        onClick={() =>
-          void r.client.templates(op.state.id, new AbortController().signal).then(setValue)
+        disabled={
+          !value || op.state.state !== 'idle' || (!!publication.configuration.mac && !macosVersion)
         }
+        onClick={() => void templates.reload()}
       >
         读取原导出的原生模板
       </Button>
+      <ReadState {...templates} />
+      <Facts value={templates.data} />
     </section>
   )
 }

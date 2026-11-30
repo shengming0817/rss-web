@@ -362,7 +362,10 @@ async function managementJourney() {
       () => page.goto(origin + tenantPath + '/computers/' + item.device + '/status'),
       200,
     )
-    await page.getByText('尚无当前观察', { exact: true }).first().waitFor()
+    await page
+      .getByRole('region', { name: '组件与健康', exact: true })
+      .getByText('尚无当前观察', { exact: true })
+      .waitFor()
     const bindings = '/api/v1' + tenantPath + '/devices/' + item.device + '/device-access'
     await response(
       page,
@@ -371,7 +374,11 @@ async function managementJourney() {
       () => page.getByRole('tab', { name: '账号与绑定', exact: true }).click(),
       200,
     )
-    await page.getByRole('heading', { name: '账号与绑定', exact: true }).waitFor()
+    await page
+      .getByRole('region', { name: '设备绑定目录', exact: true })
+      .getByRole('status')
+      .filter({ hasText: '当前页 0 条' })
+      .waitFor()
     await response(
       page,
       'GET',
@@ -379,6 +386,11 @@ async function managementJourney() {
       () => page.getByRole('tab', { name: '恢复与轮换', exact: true }).click(),
       200,
     )
+    await page
+      .getByRole('region', { name: '恢复材料目录', exact: true })
+      .getByRole('status')
+      .filter({ hasText: '当前页 0 条' })
+      .waitFor()
     checks.push('exact-da-device-empty-observation-binding-and-materials-real-http')
     phase = 'da-configuration-purpose-and-unknown'
     await page.goto(origin + tenantPath + '/configurations')
@@ -420,7 +432,7 @@ async function managementJourney() {
       () => dialog.getByRole('button', { name: '查询原操作', exact: true }).click(),
       200,
     )
-    await dialog.getByText(/当前修订 2/).waitFor()
+    await dialog.getByRole('button', { name: '原操作已确认，返回目录', exact: true }).waitFor()
     checks.push('configuration-purpose-cas-and-original-receipt-after-response-loss')
   } finally {
     await context.close()

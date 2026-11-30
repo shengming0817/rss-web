@@ -24,6 +24,7 @@ interface BrowserCodec {
   parseRequestOptionsFromJSON(value: unknown): PublicKeyCredentialRequestOptions
 }
 interface Task {
+  owner: AbortSignal
   controller: AbortController
   epoch: number
   credentialWriteSent: boolean
@@ -35,6 +36,10 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     active: string | null = null,
     epoch = 0,
     grantMayExist = false
+  let grantOwner: AbortSignal | null = null,
+    cancelling: Promise<void> | null = null,
+    cancellingGrant: Promise<void> | null = null,
+    cancellationUnconfirmed = false
   const root = '/api/v1/identity/tenants/{tenant}/webauthn',
     params = { tenant: uuid(tenant) }
   function codec() {
@@ -63,34 +68,61 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
       },
     })
   }
-  async function cancelGrant() {
-    await transport.request({
-      method: 'POST',
-      path: root + '/operation/cancel',
-      pathParams: params,
-      successStatus: 200,
-      decode: (v) => {
-        same(closed(v, ['cancelled'])['cancelled'], true)
-      },
+  function cancelGrant(): Promise<void> {
+    if (cancellingGrant) return cancellingGrant
+    cancellationUnconfirmed = true
+    const pending = transport
+      .request({
+        method: 'POST',
+        path: root + '/operation/cancel',
+        pathParams: params,
+        successStatus: 200,
+        decode: (v) => {
+          same(closed(v, ['cancelled'])['cancelled'], true)
+        },
+      })
+      .then(() => {
+        grantMayExist = false
+        grantOwner = null
+        cancellationUnconfirmed = false
+      })
+    cancellingGrant = pending.finally(() => {
+      cancellingGrant = null
     })
-    grantMayExist = false
+    return cancellingGrant
   }
-  async function cancel() {
+  function cancel(owner?: AbortSignal): Promise<void> {
+    if (owner && (task ? task.owner !== owner : grantOwner !== owner)) return Promise.resolve()
+    if (cancelling) return cancelling
     epoch++
     task?.controller.abort()
     const id = active,
       grant = grantMayExist
     active = null
-    grantMayExist = false
-    try {
-      if (id) await cancelCeremony(id)
-    } finally {
-      if (grant) await cancelGrant()
-    }
+    const pending = (async () => {
+      try {
+        if (id) await cancelCeremony(id)
+      } finally {
+        if (grant) await cancelGrant()
+      }
+    })()
+    cancelling = pending.finally(() => {
+      cancelling = null
+    })
+    return cancelling
   }
   async function run<T>(external: AbortSignal, work: (t: Task) => Promise<T>): Promise<T> {
-    if (task) throw new CredentialWriteNotDispatched('busy')
+    if (task || cancelling || cancellingGrant) throw new CredentialWriteNotDispatched('busy')
+    if (cancellationUnconfirmed) {
+      try {
+        await cancel()
+      } catch (error) {
+        throw new CredentialWriteNotDispatched('precondition', error)
+      }
+      if (task || cancelling || cancellingGrant) throw new CredentialWriteNotDispatched('busy')
+    }
     const t: Task = {
+      owner: external,
       controller: new AbortController(),
       epoch,
       credentialWriteSent: false,
@@ -139,6 +171,7 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
     if (typeof (cred as JsonCredential).toJSON !== 'function')
       throw new CapabilityUnavailable('webauthn_browser')
     grantMayExist = true
+    grantOwner = t.owner
     t.proofFinishSent = true
     await transport.request({
       method: 'POST',
@@ -245,7 +278,16 @@ export function createSecurityClient(transport: HttpTransport, tenant: string): 
         await cancelCeremony(value.id).catch(() => undefined)
         throw new CredentialWriteNotDispatched('cancelled')
       }
-      return run(signal, (t) => prove(value, t))
+      let owned = false
+      try {
+        return await run(signal, (t) => {
+          owned = true
+          return prove(value, t)
+        })
+      } catch (error) {
+        if (!owned) await cancelCeremony(value.id).catch(() => undefined)
+        throw error
+      }
     },
     cancel,
   }
