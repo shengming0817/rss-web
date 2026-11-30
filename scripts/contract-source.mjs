@@ -61,29 +61,27 @@ export async function contractSource(root = new URL('../', import.meta.url)) {
   return { source, document }
 }
 
-const daDirectory = '/api/v1/tenants/{tenant}/device-access/enterprise/configuration'
-
+// Only operations consumed by the DA management application. Identity owns its protocol.
 export function projectDaContract(document) {
   const { formatVersion, schemaDialect } = document
-  const endpoints = [daDirectory, daDirectory + '/{id}'].map((path) => {
-    const matches = document.endpoints.filter(
-      (endpoint) =>
-        endpoint.listener === 'browser' && endpoint.method === 'GET' && endpoint.path === path,
-    )
-    const endpoint = matches[0]
-    if (
-      matches.length !== 1 ||
-      !isDeepStrictEqual(endpoint.conditions, ['device_access']) ||
-      !isDeepStrictEqual(
-        endpoint.authentication?.alternatives?.map(({ kind }) => kind),
-        ['cookie'],
-      )
-    )
-      throw new Error('Missing fixed DA browser directory operation: ' + path)
-    return endpoint
-  })
   if (formatVersion !== 1 || schemaDialect !== 'https://json-schema.org/draft/2020-12/schema')
     throw new Error('Unsupported DA HTTP contract format')
+  const endpoints = document.endpoints.filter(
+    (endpoint) =>
+      endpoint.listener === 'browser' &&
+      endpoint.path.startsWith('/api/v1/tenants/{tenant}/') &&
+      endpoint.authentication?.alternatives?.some(({ kind }) => kind === 'cookie') &&
+      (endpoint.path.includes('/device-access/') ||
+        endpoint.path.endsWith('/device-access') ||
+        endpoint.path.includes('/apple/platform-sso/') ||
+        endpoint.path.includes('/da/admin/') ||
+        endpoint.path.includes('/da/configuration') ||
+        endpoint.path.includes('/da/grants') ||
+        endpoint.path.includes('/da/certificates/') ||
+        /\/da\/devices\/.*\/registration\//.test(endpoint.path)) &&
+      !endpoint.path.includes('/step-up/oidc/'),
+  )
+  if (!endpoints.length) throw new Error('Missing DA management operations')
   const ids = new Set(
     [...JSON.stringify(endpoints).matchAll(/"schemaId":"(sha256-[a-f0-9]{64})"/g)].map(
       (match) => match[1],

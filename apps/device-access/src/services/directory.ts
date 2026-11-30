@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { allOf, queryParameters, type DirectoryQuery } from '@rss/api/mdm-query'
-import type { DirectoryPage } from '@rss/device-access/model'
+import { queryParameters, type DirectoryQuery } from '@rss/api/mdm-query'
+import type { Page } from '@rss/device-access/model'
 import { useRead } from './read'
 import { identityKey, useDa, useIdentity } from '../context'
 export interface DirectoryLocation {
@@ -11,30 +11,26 @@ export interface DirectoryLocation {
 export function useDirectory<T>(
   columns: readonly string[],
   maximum: number,
-  fetch: (query: DirectoryQuery, signal: AbortSignal) => Promise<DirectoryPage<T>>,
+  fetch: (query: DirectoryQuery, signal: AbortSignal) => Promise<Page<T>>,
   scope = '',
-  initial?: DirectoryLocation,
-  fixed: DirectoryQuery = {},
 ) {
   const runtime = useDa()
   useIdentity()
   const boundScope = `${identityKey(runtime.session)}/${scope}`
   const [draft, setDraft] = useState({
-    filter: initial?.query.filter ?? '',
-    sort: initial?.query.sort?.join(',') ?? '',
-    fields: [...(initial?.query.fields ?? columns)],
-    limit: initial?.query.limit ?? Math.min(100, maximum),
+    filter: '',
+    sort: '',
+    fields: [...columns],
+    limit: Math.min(100, maximum),
   })
   const [accepted, setAccepted] = useState<DirectoryLocation | undefined>()
-  const attempt = useRef<DirectoryLocation | undefined>(initial),
-    candidate = useRef<DirectoryLocation | undefined>(initial),
-    initialError = useRef(initial?.error)
+  const attempt = useRef<DirectoryLocation | undefined>(undefined),
+    candidate = useRef<DirectoryLocation | undefined>(undefined)
   const previousScope = useRef(boundScope)
   if (previousScope.current !== boundScope) {
     previousScope.current = boundScope
     attempt.current = undefined
     candidate.current = undefined
-    initialError.current = undefined
     if (accepted) setAccepted(undefined)
   }
   function snapshot(): DirectoryQuery {
@@ -45,8 +41,8 @@ export function useDirectory<T>(
     )
       throw new Error('Invalid query')
     const query: DirectoryQuery = {
-      filter: allOf(fixed.filter, draft.filter.trim() || undefined),
-      sort: draft.sort.trim() ? draft.sort.split(',').map((s) => s.trim()) : fixed.sort,
+      filter: draft.filter.trim() || undefined,
+      sort: draft.sort.trim() ? draft.sort.split(',').map((s) => s.trim()) : undefined,
       fields:
         columns.length > 16 && draft.fields.length === columns.length
           ? undefined
@@ -57,7 +53,6 @@ export function useDirectory<T>(
     return query
   }
   const reader = useRead(async (signal) => {
-    if (initialError.current) throw new Error(initialError.current)
     const request = candidate.current ?? attempt.current ?? { query: snapshot(), trail: [] }
     candidate.current = undefined
     attempt.current = request
@@ -74,14 +69,12 @@ export function useDirectory<T>(
   const data = reader.data?.value
   const navigate = (location: DirectoryLocation) => {
     if (reader.busy) return
-    initialError.current = undefined
     candidate.current = location
     return reader.reload()
   }
   const applied = accepted?.query
   const apply = () => {
     if (reader.busy) return
-    initialError.current = undefined
     candidate.current = undefined
     attempt.current = undefined
     return reader.reload()
@@ -114,18 +107,5 @@ export function useDirectory<T>(
             trail: [...(accepted?.trail ?? []), applied?.cursor],
           })
         : undefined,
-    restore: (location: DirectoryLocation) => {
-      candidate.current = location
-      attempt.current = undefined
-      initialError.current = location.error
-      setDraft({
-        filter: location.query.filter ?? '',
-        sort: location.query.sort?.join(',') ?? '',
-        fields: [...(location.query.fields ?? columns)],
-        limit: location.query.limit ?? Math.min(100, maximum),
-      })
-      return reader.reload()
-    },
-    projectionComplete: columns.every((field) => applied?.fields?.includes(field) ?? true),
   }
 }

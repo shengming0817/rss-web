@@ -180,6 +180,7 @@ function Bindings({
         <PlatformSso runtime={runtime} locale={locale} device={device} />
         <ExactMaterialDisclosure
           runtime={runtime}
+          rssLoginOnly
           credentials={recoveryCredentials}
           locale={locale}
           device={device}

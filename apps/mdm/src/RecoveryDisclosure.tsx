@@ -74,12 +74,14 @@ export function ExactMaterialDisclosure({
   device,
   permitted,
   allowsDevice,
+  rssLoginOnly = false,
 }: {
   runtime: Runtime
   credentials: RecoveryCredentials
   locale: Locale
   device?: string
   permitted: boolean
+  rssLoginOnly?: boolean
   allowsDevice?: (device: string) => boolean
 }) {
   const formPrefix = useId()
@@ -109,7 +111,7 @@ export function ExactMaterialDisclosure({
             name={formPrefix + '-0'}
             form={form}
             layout="vertical"
-            initialValues={{ kind: 'ordinary', version: 1 }}
+            initialValues={{ kind: rssLoginOnly ? 'rss_login' : 'ordinary', version: 1 }}
             disabled={guard.locked || !permitted}
             onFinish={(value) =>
               void lookup.run(async () => {
@@ -119,7 +121,7 @@ export function ExactMaterialDisclosure({
                   version: value.version,
                 }
                 validateInput(() => validateReference(target))
-                setManual(freeze({ target, rssLogin: value.kind === 'rss_login' }))
+                setManual(freeze({ target, rssLogin: rssLoginOnly || value.kind === 'rss_login' }))
               })
             }
           >
@@ -150,7 +152,14 @@ export function ExactMaterialDisclosure({
               <Form.Item name="kind" label={l('正式披露类型', 'Formal disclosure type')}>
                 <Select
                   options={[
-                    { value: 'ordinary', label: l('普通恢复凭据', 'Ordinary recovery credential') },
+                    ...(!rssLoginOnly
+                      ? [
+                          {
+                            value: 'ordinary',
+                            label: l('普通恢复凭据', 'Ordinary recovery credential'),
+                          },
+                        ]
+                      : []),
                     {
                       value: 'rss_login',
                       label: l('RSS Login（用途验证）', 'RSS Login (purpose authorization)'),

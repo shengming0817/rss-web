@@ -1,269 +1,324 @@
 import { useEffect, useRef, useState } from 'react'
-import { Alert, Button, Modal, Space } from 'antd'
-import { QueryRows } from '@rss/core'
-import { materialColumns } from '@rss/device-access/client'
-import type { Computer, Material, OriginalOperation } from '@rss/device-access/model'
-import { AccessAutomationStatus, RecoveryMetadataSummary } from '@rss/device-access/components'
-import { identityKey, useDemoDa } from '../../context'
-import { useDirectory } from '../../services/directory'
+import { Button, Form, Input, InputNumber, Modal, Select } from 'antd'
+import type { CredentialOperation, CredentialPolicy } from '@rss/device-access/model'
+import { identityKey, useDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { errorMessage } from '../../services/status'
-import { DirectoryControls, Json, ReadState, Unavailable, WriteStatus } from '../../ui/common'
-export function RecoveryPanel({ device }: { device: Computer }) {
-  const r = useDemoDa(),
-    [locator, setLocator] = useState<{ id: string; version: number } | null>(null)
-  const directory = useDirectory(
-    materialColumns,
-    100,
-    (query, signal) => r.client.materials(device.id, query, signal),
-    device.id,
-  )
-  const detail = useRead(
-    async (signal) => {
-      const value = await r.client.material(device.id, locator!.id, locator!.version, signal)
-      if (
-        value.id !== locator!.id ||
-        value.version !== locator!.version ||
-        value.device !== device.id
-      )
-        throw new Error('Wrong material version')
-      return value
-    },
-    `${device.id}/${locator?.id}/${locator?.version}`,
-    !!locator,
-  )
+import { Catalog, Facts, PurposeProof } from '../../ui/management'
+import { ReadState, WriteStatus } from '../../ui/common'
+const columns = [
+  'id',
+  'version',
+  'current',
+  'validity',
+  'escrowed',
+  'operation',
+  'createdAt',
+  'invalidatedAt',
+  'binding',
+]
+export function RecoveryPanel({ device }: { device: string }) {
+  const r = useDa(),
+    [selected, setSelected] = useState<{ id: string; version: number } | null>(null)
   return (
     <>
-      <h2>恢复与轮换</h2>
-      <p>按精确材料 id / version 读取元数据。材料仅用于经过用途验证的当前设备、注册与绑定。</p>
-      <DirectoryControls directory={directory} />
-      <ReadState {...directory} />
-      <ReadState {...detail} />
-      {directory.data && !directory.data.summaries && (
-        <QueryRows
-          items={directory.data.items}
-          required={['id', 'version']}
-          onOpen={(row) => setLocator({ id: String(row['id']), version: Number(row['version']) })}
-        />
-      )}
-      {directory.data?.summaries && (
-        <>
-          <RecoveryMetadataSummary materials={directory.data.summaries} />
-          {directory.data.summaries.map((m) => (
-            <Button
-              key={`${m.id}:${m.version}`}
-              onClick={() => setLocator({ id: m.id, version: m.version })}
-            >
-              完整材料详情 · {m.subject.kind} · v{m.version}
-            </Button>
-          ))}
-        </>
-      )}
-      {detail.data && (
-        <MaterialDialog
-          key={`${detail.data.id}:${detail.data.version}`}
+      <h2>恢复材料</h2>
+      <Catalog
+        scope={device}
+        columns={columns}
+        load={(query, signal) => r.client.materials(device, query, signal)}
+        onOpen={(row) => {
+          if (typeof row['id'] === 'string' && typeof row['version'] === 'number')
+            setSelected({ id: row['id'], version: row['version'] })
+        }}
+      />
+      {selected && (
+        <Disclosure
+          key={`${device}/${selected.id}/${selected.version}`}
           device={device}
-          material={detail.data}
-          close={() => setLocator(null)}
+          material={selected}
+          close={() => setSelected(null)}
         />
       )}
-      {!r.client.capabilities.rotation.available && (
-        <Unavailable reason={r.client.capabilities.rotation.reason} />
-      )}
-      <p>目录不返回恢复明文；本机实际轮换效果须独立核对。</p>
+      <CredentialRotation device={device} />
     </>
   )
 }
-function MaterialDialog({
+function Disclosure({
   device,
-  material: m,
+  material,
   close,
 }: {
-  device: Computer
-  material: Material
+  device: string
+  material: { id: string; version: number }
   close: () => void
 }) {
-  const r = useDemoDa(),
-    identity = identityKey(r.session),
-    scope = `${identity}/${device.id}/${m.id}/${m.version}/${m.subject.binding}/${m.subject.bindingGeneration}`
-  const live = useRef(scope)
-  live.current = scope
-  const [mode, setMode] = useState<'inspect' | 'reveal' | 'rotate'>('inspect'),
+  const r = useDa(),
     [secret, setSecret] = useState(''),
-    [result, setResult] = useState<OriginalOperation>(),
-    [message, setMessage] = useState(''),
-    [proofBusy, setProofBusy] = useState(false)
-  const disclosure = useMutation(`${device.id}/disclosure/${m.id}/${m.version}`),
-    rotation = useMutation(`${device.id}/rotation/${m.id}/${m.version}`)
-  const controller = useRef<AbortController | null>(null),
+    [metadata, setMetadata] = useState<unknown>(),
+    op = useMutation(`${device}/disclosure/${material.id}/${material.version}`),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     epoch = useRef(0),
-    open = useRef(true)
-  function valid() {
-    return (
-      open.current &&
-      live.current === scope &&
-      identity !== null &&
-      identityKey(r.session) === identity &&
-      !document.hidden
-    )
-  }
-  function clear() {
-    epoch.current++
-    setSecret('')
-    clearTimeout(timer.current)
-    controller.current?.abort()
-    disclosure.cancel()
-    rotation.cancel()
-    setMessage('')
-    setProofBusy(false)
-    void r.security.cancel().catch(() => undefined)
-  }
-  function leave() {
-    open.current = false
-    clear()
-    close()
-  }
+    identity = identityKey(r.session)
   useEffect(() => {
-    const hide = () => {
-      if (document.hidden) leave()
+    const clear = () => {
+      epoch.current++
+      setSecret('')
+      clearTimeout(timer.current)
+      op.cancel()
+      void r.security.cancel().catch(() => undefined)
     }
-    document.addEventListener('visibilitychange', hide)
+    const hidden = () => {
+      if (document.hidden) {
+        clear()
+        close()
+      }
+    }
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', clear)
     return () => {
-      open.current = false
       epoch.current++
       clearTimeout(timer.current)
-      controller.current?.abort()
+      op.cancel()
       void r.security.cancel().catch(() => undefined)
-      document.removeEventListener('visibilitychange', hide)
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', clear)
     }
-  }, [scope, r])
+  }, [r, identity])
   async function reveal() {
-    if (!valid() || mode !== 'reveal' || m.subject.kind !== 'rss_login' || !m.current) return
-    const version = epoch.current
+    if (document.hidden) return
     setSecret('')
-    const value = await disclosure.run((id, signal) => {
-      if (!valid()) throw new DOMException('Scope changed', 'AbortError')
-      return r.client.reveal(device.id, m, id, signal)
-    })
-    if (value && valid() && epoch.current === version) {
-      setSecret(value)
-      timer.current = setTimeout(clear, 30_000)
-    }
-  }
-  async function prove() {
-    if (!valid() || proofBusy || !disclosure.state.proof) return
-    const version = epoch.current,
-      control = new AbortController()
-    controller.current = control
-    setProofBusy(true)
-    setMessage('')
-    try {
-      const challenge = await r.client.materialChallenge(
-        device.id,
-        m,
-        disclosure.state.id,
-        control.signal,
-      )
-      if (!valid() || epoch.current !== version || control.signal.aborted) return
-      await r.security.prove(challenge, control.signal)
-      if (valid() && epoch.current === version)
-        setMessage('用途认证完成，请再次明确查阅同一精确版本。')
-    } catch (e) {
-      if (valid() && epoch.current === version) setMessage(errorMessage(e))
-    } finally {
-      if (valid() && epoch.current === version) setProofBusy(false)
-    }
-  }
-  async function rotate() {
-    if (
-      !valid() ||
-      mode !== 'rotate' ||
-      !r.client.capabilities.rotation.available ||
-      !m.current ||
-      m.subject.kind !== 'rss_login'
+    const version = epoch.current
+    const value = await op.run((id, signal) =>
+      r.client.reveal(device, material.id, material.version, id, signal),
     )
-      return
-    const value = await rotation.run((id, signal) => {
-      if (!valid()) throw new DOMException('Scope changed', 'AbortError')
-      return r.client.rotate(device.id, m, id, signal)
-    }, true)
-    if (value && valid()) setResult(value)
-  }
-  async function query() {
-    if (!valid()) return
-    const value = await rotation.query((id, signal) => r.client.operation(device.id, id, signal))
-    if (value && valid()) setResult(value)
+    if (
+      value &&
+      version === epoch.current &&
+      identity === identityKey(r.session) &&
+      !document.hidden
+    ) {
+      setMetadata(value.material)
+      setSecret(value.secret)
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => setSecret(''), 30000)
+    }
   }
   return (
     <Modal
       open
-      title={`精确材料 · ${device.name} · v${m.version}`}
-      onCancel={leave}
-      footer={<Button onClick={leave}>关闭并清除</Button>}
+      title={`恢复材料 ${material.id} · v${material.version}`}
+      onCancel={close}
+      footer={null}
       destroyOnHidden
     >
-      <RecoveryMetadataSummary materials={[m]} />
-      <Json value={m} />
-      <Space wrap>
-        <Button
-          disabled={!m.current || m.subject.kind !== 'rss_login'}
-          onClick={() => {
-            clear()
-            setMode('reveal')
-          }}
-        >
-          受控查阅
-        </Button>
-        <Button
-          disabled={
-            !m.current ||
-            m.subject.kind !== 'rss_login' ||
-            !r.client.capabilities.rotation.available
-          }
-          onClick={() => {
-            clear()
-            setMode('rotate')
-          }}
-        >
-          核对本机材料轮换
-        </Button>
-      </Space>
-      {mode === 'reveal' && (
-        <>
-          <Alert type="warning" title="恢复明文只短暂显示，30 秒、隐藏、关闭或离开即清除。" />
-          {secret ? (
-            <>
-              <div className="da-secret" role="status">
-                {secret}
-              </div>
-              <Button onClick={clear}>立即清除</Button>
-            </>
-          ) : (
-            <Button type="primary" disabled={disclosure.locked} onClick={() => void reveal()}>
-              明确查阅此版本
-            </Button>
-          )}
-          <WriteStatus state={disclosure.state} />
-          {disclosure.state.proof && (
-            <Button loading={proofBusy} onClick={() => void prove()}>
-              验证本次查阅用途
-            </Button>
-          )}
-          <p role="status">{message}</p>
-        </>
+      <p>用途验证绑定当前设备、材料版本与原披露操作。恢复明文最多显示 30 秒。</p>
+      <PurposeProof
+        mutation={op}
+        begin={(signal) =>
+          r.client.materialChallenge(device, material.id, material.version, op.state.id, signal)
+        }
+      />
+      <Button disabled={op.locked} onClick={() => void reveal()}>
+        明确披露 RSS Login 材料
+      </Button>
+      <WriteStatus state={op.state} />
+      {secret && (
+        <div role="status">
+          <code>{secret}</code>
+          <Button onClick={() => setSecret('')}>立即清除明文</Button>
+        </div>
       )}
-      {mode === 'rotate' && (
-        <>
-          <p>本操作不证明设备已经应用，请查询原操作观察。</p>
-          <Button disabled={rotation.locked} onClick={() => void rotate()}>
-            确认提交轮换
-          </Button>
-          <WriteStatus state={rotation.state} query={query} />
-          {result && <AccessAutomationStatus operation={result} />}
-        </>
-      )}
+      <Facts value={metadata} />
     </Modal>
+  )
+}
+function CredentialRotation({ device }: { device: string }) {
+  const r = useDa(),
+    [bindingId, setBindingId] = useState(''),
+    [selected, setSelected] = useState(''),
+    [action, setAction] = useState<'verify' | 'rotate'>('verify'),
+    [policyId] = useState(crypto.randomUUID),
+    [revision, setRevision] = useState(1),
+    [notBefore, setNotBefore] = useState(Math.floor(Date.now() / 1000)),
+    [expiresAt, setExpiresAt] = useState(Math.floor(Date.now() / 1000) + 3600),
+    [lifetime, setLifetime] = useState(300),
+    [policy, setPolicy] = useState<CredentialPolicy | null>(null),
+    [policyReady, setPolicyReady] = useState(false),
+    [result, setResult] = useState<CredentialOperation>(),
+    [replaces, setReplaces] = useState(''),
+    [original, setOriginal] = useState(''),
+    [readId, setReadId] = useState(''),
+    [versionDraft, setVersionDraft] = useState(''),
+    [policyRead, setPolicyRead] = useState('')
+  const binding = useRead(
+      (signal) => r.client.binding(device, selected, signal),
+      `${device}/${selected}`,
+      !!selected,
+    ),
+    publication = useMutation(`${device}/credential-policy`),
+    run = useMutation(`${device}/credential-run`),
+    originalRun = useRead(
+      (signal) => r.client.credentialOperation(device, readId, signal),
+      `${device}/${readId}`,
+      !!readId,
+    ),
+    readPolicy = useRead(
+      (signal) => r.client.credentialPolicy(device, policyRead, signal),
+      `${device}/${policyRead}`,
+      !!policyRead,
+    )
+  async function publish() {
+    const b = binding.data
+    if (!b || b.account?.platform !== 'windows') return
+    const body: CredentialPolicy = policy ?? {
+      id: policyId,
+      version: crypto.randomUUID(),
+      revision,
+      device,
+      operation: {
+        kind: action === 'rotate' ? 'rotate_rss_login' : 'verify_rss_login',
+        binding: b.id,
+        bindingGeneration: b.bindingGeneration,
+        sid: b.account.sid,
+      },
+      enabled: true,
+      notBefore,
+      expiresAt,
+      runLifetimeSeconds: lifetime,
+    }
+    setPolicy(body)
+    const value = await publication.run((_id, signal) =>
+      r.client.publishCredentialPolicy(device, body, signal),
+    )
+    if (value) {
+      setPolicy(value)
+      setPolicyReady(true)
+    }
+  }
+  async function execute() {
+    const b = binding.data
+    if (!b || !policy) return
+    const value = await run.run(
+      (operationId, signal) =>
+        r.client.requestCredential(
+          device,
+          {
+            operationId,
+            bindingId: b.id,
+            bindingGeneration: b.bindingGeneration,
+            policyVersion: policy.version,
+            action,
+            replaces: replaces || null,
+          },
+          signal,
+        ),
+      true,
+    )
+    if (value) setResult(value)
+  }
+  return (
+    <section>
+      <h2>凭据授权与轮换</h2>
+      <Form layout="inline" onFinish={() => setSelected(bindingId)}>
+        <Form.Item label="当前绑定 UUID">
+          <Input value={bindingId} onChange={(e) => setBindingId(e.target.value)} />
+        </Form.Item>
+        <Button htmlType="submit" disabled={publication.locked || run.locked || !!policy}>
+          读取绑定
+        </Button>
+      </Form>
+      <ReadState {...binding} />
+      <Facts value={binding.data} />
+      <Form layout="vertical" disabled={publication.locked || run.locked || !!policy}>
+        <Form.Item label="动作">
+          <Select
+            value={action}
+            onChange={setAction}
+            options={[
+              { value: 'verify', label: '核验原恢复材料' },
+              { value: 'rotate', label: '轮换 RSS Login 恢复材料' },
+            ]}
+          />
+        </Form.Item>
+        <Form.Item label="策略下一修订">
+          <InputNumber min={1} value={revision} onChange={(v) => setRevision(v ?? 1)} />
+        </Form.Item>
+        <Form.Item label="授权开始时间（UNIX 秒）">
+          <InputNumber value={notBefore} onChange={(v) => setNotBefore(v ?? 0)} />
+        </Form.Item>
+        <Form.Item label="授权结束时间（UNIX 秒）">
+          <InputNumber value={expiresAt} onChange={(v) => setExpiresAt(v ?? 0)} />
+        </Form.Item>
+        <Form.Item label="单次运行最长秒数">
+          <InputNumber min={1} value={lifetime} onChange={(v) => setLifetime(v ?? 300)} />
+        </Form.Item>
+        <Form.Item label="原运行 UUID（核验或替代时填写）">
+          <Input value={replaces} onChange={(e) => setReplaces(e.target.value)} />
+        </Form.Item>
+      </Form>
+      <Button
+        disabled={publication.locked || !!policy || binding.data?.account?.platform !== 'windows'}
+        onClick={() => void publish()}
+      >
+        明确发布凭据授权版本
+      </Button>
+      <WriteStatus state={publication.state} locator={false} />
+      {policy && (
+        <>
+          <p>原凭据授权版本：{policy.version}</p>
+          <Button
+            onClick={() =>
+              void publication
+                .query(
+                  (_id, signal) => r.client.credentialPolicy(device, policy.version, signal),
+                  () => true,
+                )
+                .then((value) => {
+                  if (value) {
+                    setPolicy(value)
+                    setPolicyReady(true)
+                  }
+                })
+            }
+          >
+            读取原授权版本
+          </Button>
+          <Facts value={policy} />
+          <Button
+            disabled={!policyReady || run.locked || !binding.data}
+            onClick={() => void execute()}
+          >
+            明确发起凭据操作
+          </Button>
+        </>
+      )}
+      <WriteStatus
+        state={run.state}
+        query={() =>
+          run
+            .query((id, signal) => r.client.credentialOperation(device, id, signal))
+            .then(setResult)
+        }
+      />
+      <Facts value={result} />
+      <Form layout="inline" onFinish={() => setReadId(original)}>
+        <Form.Item label="原凭据操作 UUID">
+          <Input value={original} onChange={(e) => setOriginal(e.target.value)} />
+        </Form.Item>
+        <Button htmlType="submit">读取原凭据操作</Button>
+      </Form>
+      <ReadState {...originalRun} />
+      <Facts value={originalRun.data} />
+      <Form layout="inline" onFinish={() => setPolicyRead(versionDraft)}>
+        <Form.Item label="已有凭据授权版本 UUID">
+          <Input value={versionDraft} onChange={(e) => setVersionDraft(e.target.value)} />
+        </Form.Item>
+        <Button htmlType="submit">读取已有授权版本</Button>
+      </Form>
+      <ReadState {...readPolicy} />
+      <Facts value={readPolicy.data} />
+      <p>受理、投递、应用、核对中及已替代分别呈现；恢复材料轮换不改变磁盘恢复材料。</p>
+    </section>
   )
 }

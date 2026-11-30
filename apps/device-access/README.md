@@ -1,6 +1,6 @@
 # RSS Device Access
 
-独立 React + TypeScript + Ant Design 管理应用。生产提供企业 RP 目录与账户安全。
+独立 React + TypeScript + Ant Design 管理应用。生产提供精确 DA 设备管理、登录配置、企业配置和账户安全。
 
 ## 开发与演示
 
@@ -12,7 +12,8 @@ pnpm dev:device-access:demo
 # demo / demo；只读账号 reader / demo
 ```
 
-演示提供计算机详情及快速查看，并在详情中展示资产归属、账号绑定、企业 Passkey、恢复材料和轮换。演示使用 loopback HTTP mock 服务，含合成登录、Cookie / CSRF、拒权、冲突、响应未知、过期和离线场景。页面不直接读写 fixtures；现有共享 session owner 仍持有认证状态。演示不调用真实设备或产生有效恢复材料。切换故障后手动重新读取；未知写只能查询原操作，不自动重发。
+演示使用与生产相同的页面、client 和 DA 契约，loopback mock 提供合成登录、配置、企业 RP 与明确故障。演示不调用真实设备或产生有效恢复材料。切换故障后手动重新读取；未知写只显式核对原回执，不自动重发。
+
 
 演示凭据只用于这个本地 HTTP 服务，不能用于任何正式宿主。demo 模式只允许 serve，禁止构建发布；生产入口不能导入 demo。
 
@@ -28,7 +29,11 @@ pnpm build:device-access
 
 ## 实际接口范围
 
-生产提供企业 RP 目录、精确只读详情和账户 WebAuthn。RP 目录消费固定 DA 候选的 Cookie 凭据、筛选、排序、字段投影与游标。共享会话控制器持有 Cookie 会话及 CSRF 过渡。真实计算机目录、绑定、配置编排和设备操作是完整管理台 [#2925](https://dev.azure.com/shengming0923/rss/_workitems/edit/2925) 的交付范围，现有显式 demo 支持这些交互的演示。
+生产以正式 DA 设备 UUID 定位，读取组件/健康、配置诊断、报告历史及 PSSO 注册状态，管理绑定、因子重置、解绑、注册授权与撤销。配置支持租户默认和单设备覆盖，禁用设备覆盖会阻止默认配置回退；支持版本、CAS 发布、原回执和签名导出。企业 RP 与账户映射消费真实写接口；账户映射在独立宿主没有原回执入口，未知结果保持未知。
+
+恢复披露使用设备、材料版本及用途绑定验证，最多显示 30 秒；隐藏、关闭、权限或身份改变即清除。凭据授权及 Verify/Rotate 保留绑定代际和策略版本。设备自报与独立验证分别展示，服务端受理不能证明设备效果。
+
+当前后端没有独立设备总目录、Scope/组编排、资产归属、设备 Passkey 目录或通用审计查询。设备定位不转换 MDM/Agent ID。PSSO 的首个原生 Web SSO 消费者仍为 MDM 租户登录页：填写已知绑定 UUID，系统扩展接管证明，唯一会话 owner 核对普通 Identity Cookie；真实系统效果由 P9 验收。
 
 ## 验证
 

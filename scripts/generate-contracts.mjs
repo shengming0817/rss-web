@@ -275,6 +275,13 @@ async function output(name, code, parser = 'typescript') {
       throw new Error(`Regenerate HTTP contract: ${name}`)
   } else await writeFile(path, value)
 }
+if (da)
+  await output(
+    'routes.ts',
+    '/* Generated. Do not edit. */\nexport const routes = ' +
+      JSON.stringify(endpoints.map(({ method, path }) => ({ method, path }))) +
+      ' as const\n',
+  )
 const short = (id) => 's' + id.replace('sha256-', '').slice(0, 20)
 function rootFor(ref) {
   if (!ref || !schemas[ref.schemaId]) throw new Error('Missing schema binding')

@@ -97,7 +97,6 @@ it('keeps the standalone DA and its HTTP demo separate', async () => {
   for (const value of [
     '../demo/client',
     '../../mdm/src/context',
-    '@rss/api/device-access-demo',
     '@rss/device-access/src/client',
   ]) {
     const errors = await ruleIds(`import { x } from '${value}'\nexport const y=x`, file)

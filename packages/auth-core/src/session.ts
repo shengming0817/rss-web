@@ -362,6 +362,38 @@ export function createSession(
         }
       })
     },
+    /** A host's native authentication creates the same Cookie; this owner serializes admission. */
+    loginExternal(tenant: string, authenticate: (assertCurrent: () => void) => Promise<void>) {
+      const boundPage = page,
+        selected = selection
+      return serial(async () => {
+        if (disposed || page !== boundPage || selection !== selected)
+          throw new Error('Operation abandoned')
+        clear()
+        publish({ tenant, status: 'checking', logoutOutcome: 'idle' })
+        const expected = generation
+        const assertCurrent = () => {
+          assertLive(expected)
+          if (page !== boundPage || selection !== selected) throw new Error('Operation abandoned')
+        }
+        try {
+          await authenticate(assertCurrent)
+          assertCurrent()
+          const envelope = await port.check(tenant)
+          assertCurrent()
+          accept(tenant, envelope, expected)
+          if (state.status === 'authenticated') await loadContext()
+        } catch (error) {
+          if (generation === expected)
+            clear(
+              ['unavailable', 'protocol'].includes(port.classify(error))
+                ? 'unavailable'
+                : 'anonymous',
+            )
+          throw error
+        }
+      })
+    },
     reauthenticate(password: string) {
       const bound = scope(),
         boundPage = page

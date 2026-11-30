@@ -335,6 +335,98 @@ async function verifyDirectory401() {
   }
 }
 
+async function managementJourney() {
+  const { context, page } = await newPage(),
+    item = fixture.managementCase
+  try {
+    phase = 'da-management-authenticator'
+    await localLogin(page)
+    await openAccountSecurity(page)
+    await virtualAuthenticator(page)
+    await button(page, '注册 WebAuthn 凭据').click()
+    await page.getByLabel('凭据名称', { exact: true }).fill('DA management purpose')
+    await response(
+      page,
+      'POST',
+      identity + '/webauthn/register/finish',
+      () => button(page, '明确注册').click(),
+      200,
+    )
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    phase = 'da-exact-device-observation'
+    const devicePath = '/api/v1' + tenantPath + '/da/admin/devices/' + item.device
+    await response(
+      page,
+      'GET',
+      devicePath + '/status',
+      () => page.goto(origin + tenantPath + '/computers/' + item.device + '/status'),
+      200,
+    )
+    await page.getByText('尚无当前观察', { exact: true }).first().waitFor()
+    const bindings = '/api/v1' + tenantPath + '/devices/' + item.device + '/device-access'
+    await response(
+      page,
+      'GET',
+      bindings,
+      () => page.getByRole('tab', { name: '账号与绑定', exact: true }).click(),
+      200,
+    )
+    await page.getByRole('heading', { name: '账号与绑定', exact: true }).waitFor()
+    await response(
+      page,
+      'GET',
+      bindings + '/materials',
+      () => page.getByRole('tab', { name: '恢复与轮换', exact: true }).click(),
+      200,
+    )
+    checks.push('exact-da-device-empty-observation-binding-and-materials-real-http')
+    phase = 'da-configuration-purpose-and-unknown'
+    await page.goto(origin + tenantPath + '/configurations')
+    const row = page.getByRole('row').filter({ hasText: item.policy })
+    await row.getByRole('button', { name: '读取详情', exact: true }).click()
+    const dialog = page.getByRole('dialog', { name: '登录配置', exact: true })
+    await dialog.getByLabel('windows', { exact: true }).check()
+    const write = '/api/v1' + tenantPath + '/device-access/configurations'
+    const first = await response(
+      page,
+      'POST',
+      write,
+      () => dialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+      403,
+    )
+    require((await first.json()).code ===
+      'reauthentication_required', 'managed authority did not require purpose authentication')
+    await dialog.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+    await dialog.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+    let committed, operationId
+    await page.route(
+      (url) => url.pathname === write,
+      async (route) => {
+        operationId = JSON.parse(route.request().postData()).operationId
+        const result = await route.fetch({ maxRetries: 0 })
+        committed = result.status()
+        await result.dispose()
+        await route.abort('failed')
+      },
+      { times: 1 },
+    )
+    await dialog.getByRole('button', { name: '明确发布', exact: true }).click()
+    await dialog.getByRole('button', { name: '查询原操作', exact: true }).waitFor()
+    require(committed === 200, 'configuration change was not committed before response loss')
+    await response(
+      page,
+      'GET',
+      '/api/v1' + tenantPath + '/da/admin/configuration-operations/' + operationId,
+      () => dialog.getByRole('button', { name: '查询原操作', exact: true }).click(),
+      200,
+    )
+    await dialog.getByText(/当前修订 2/).waitFor()
+    checks.push('configuration-purpose-cas-and-original-receipt-after-response-loss')
+  } finally {
+    await context.close()
+  }
+}
+
 async function localJourney() {
   const { context, page } = await newPage()
   try {
@@ -397,10 +489,10 @@ async function localJourney() {
       page,
       'GET',
       directory + '/rp%3A' + rp,
-      () => row.getByRole('button', { name: '完整详情', exact: true }).click(),
+      () => row.getByRole('button', { name: '读取详情', exact: true }).click(),
       200,
     )
-    const detail = page.getByRole('dialog', { name: '企业 RP 完整详情（只读）' })
+    const detail = page.getByRole('dialog', { name: '企业配置' })
     await detail.getByText(rpCallback, { exact: true }).waitFor()
     await detail.getByText('a'.repeat(64), { exact: true }).waitFor()
     await page.keyboard.press('Escape')
@@ -408,7 +500,18 @@ async function localJourney() {
     checks.push('cookie-only-rp-list-detail-and-long-callback-at-390px')
     await page.setViewportSize({ width: 1280, height: 720 })
 
+    phase = 'da-configuration-directory'
+    await response(
+      page,
+      'GET',
+      '/api/v1' + tenantPath + '/da/admin/configurations',
+      () => page.getByRole('link', { name: '登录配置', exact: true }).first().click(),
+      200,
+    )
+    await page.getByRole('heading', { name: '登录配置', exact: true }).waitFor()
+    checks.push('standalone-configuration-directory-real-cookie')
     await accountSecurity(page)
+    await managementJourney()
     await verifyAuthorization(page, current.csrfToken)
     await verifyDirectory401()
 

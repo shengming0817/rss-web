@@ -1,240 +1,224 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Button, Drawer, Space, Tabs, Tag } from 'antd'
-import { QueryRows } from '@rss/core'
-import { computerColumns } from '@rss/device-access/client'
-import { useDemoDa } from '../../context'
-import { useDirectory } from '../../services/directory'
+import { useEffect, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Alert, Button, Form, Input, InputNumber, Select, Space, Tabs } from 'antd'
+import { useDa } from '../../context'
 import { useRead } from '../../services/read'
-import { label, utc } from '../../services/status'
-import { DirectoryControls, ReadState } from '../../ui/common'
-import { readSearchLocation, listLocation } from './list-location'
-import { AccountsPanel, AssetsPanel, PasskeysPanel, StatusPanel } from './Panels'
+import { useMutation } from '../../services/mutation'
+import { ReadState, WriteStatus } from '../../ui/common'
+import { Facts } from '../../ui/management'
+import { BindingPanel } from './Bindings'
 import { RecoveryPanel } from './Recovery'
-export function ComputerList() {
-  const r = useDemoDa(),
-    location = useLocation(),
-    navigate = useNavigate(),
-    [quick, setQuick] = useState<string | null>(null)
-  const [reference, setReference] = useState<{ kind: 'endpoint' | 'association'; id: string }>()
-  const initial = useRef(readSearchLocation(location.search))
-  const directory = useDirectory(
-    computerColumns,
-    100,
-    (query, signal) => r.client.computers(query, signal),
-    '',
-    initial.current,
-  )
-  const view = useRead(
-    (signal) => r.client.viewComputers(reference!, signal),
-    JSON.stringify(reference),
-    !!reference,
-  )
-  const acceptedQuery = directory.applied
-    ? new URLSearchParams(listLocation(directory.applied, directory.trail)).toString()
-    : location.search.slice(1)
-  useEffect(() => {
-    if (directory.data && directory.applied && location.search.slice(1) !== acceptedQuery)
-      navigate({ pathname: '/computers', search: acceptedQuery }, { replace: true })
-  }, [directory.data, directory.applied, acceptedQuery, navigate])
-  const observedSearch = useRef(location.search)
-  useEffect(() => {
-    if (observedSearch.current === location.search) return
-    observedSearch.current = location.search
-    if (location.search.slice(1) !== acceptedQuery)
-      void directory.restore(readSearchLocation(location.search))
-  }, [location.search, acceptedQuery, directory])
-  function open(id: string, tab = 'status') {
-    navigate(`/computers/${encodeURIComponent(id)}/${tab}?${acceptedQuery}`)
-  }
-  function inspect(row: Record<string, unknown>) {
-    const v = row['reference']
-    if (!v || typeof v !== 'object') return
-    const ref = v as { kind: string; id: string }
-    if ((ref.kind !== 'endpoint' && ref.kind !== 'association') || typeof ref.id !== 'string')
-      return
-    setReference({ kind: ref.kind, id: ref.id })
-  }
+export const validDevice = (id: string) =>
+  /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) &&
+  id !== '00000000-0000-0000-0000-000000000000'
+export function Computers() {
+  const [device, setDevice] = useState(''),
+    navigate = useNavigate()
   return (
     <>
-      <div className="da-toolbar">
-        <div>
-          <h1>计算机</h1>
-          <p>服务端目录与真实 endpoint；关联、MDM 与 Agent 标识分别保留。</p>
-        </div>
-        <Button onClick={() => void directory.reload()}>刷新目录</Button>
-      </div>
-      <section className="da-panel">
-        <DirectoryControls directory={directory} />
-        <ReadState {...directory} />
-        <p>
-          筛选
-          reference.kind、reference.id、status、assetState、channel、source、platform、search；按
-          reference.kind 与 reference.id 排序。
-        </p>
-        {directory.data && !directory.data.summaries && (
-          <QueryRows items={directory.data.items} required={['reference']} onOpen={inspect} />
-        )}
-        <ReadState {...view} />
-        {view.data?.map((c) => (
-          <Space key={c.id}>
-            <Button onClick={() => open(c.id)}>
-              {c.name} · {c.id}
-            </Button>
-            <Button onClick={() => setQuick(c.id)}>快速查看</Button>
-          </Space>
-        ))}
-        {directory.data?.summaries && (
-          <table>
-            <thead>
-              <tr>
-                <th>计算机</th>
-                <th>平台</th>
-                <th>状态</th>
-                <th>最近观察</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {directory.data.summaries.map((c) => (
-                <tr key={c.id}>
-                  <td>
-                    <Button type="link" onClick={() => open(c.id)}>
-                      {c.name}
-                    </Button>
-                  </td>
-                  <td>{label(c.platform)}</td>
-                  <td>
-                    <Tag>{label(c.status)}</Tag>
-                  </td>
-                  <td>{utc(c.lastObservedAt)}</td>
-                  <td>
-                    <Space>
-                      <Button onClick={() => open(c.id)}>完整详情</Button>
-                      <Button onClick={() => setQuick(c.id)}>快速查看</Button>
-                    </Space>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {!directory.busy && !directory.error && directory.data?.items.length === 0 && (
-          <p className="empty">当前查询没有计算机。</p>
-        )}
-        <p>当前页 {directory.data?.items.length ?? 0} 条，不代表组织总量</p>
-      </section>
-      <Drawer
-        title="计算机快速查看"
-        open={!!quick}
-        size={760}
-        onClose={() => setQuick(null)}
-        destroyOnHidden
-      >
-        {quick && (
-          <ComputerWorkspace
-            key={quick}
-            deviceId={quick}
-            compact
-            onExpand={(tab) => {
-              setQuick(null)
-              open(quick, tab)
-            }}
-          />
-        )}
-      </Drawer>
+      <h1>设备定位</h1>
+      <p>填写正式 DA 注册返回的设备 UUID。</p>
+      <Form layout="inline" onFinish={() => navigate(`/computers/${device}/status`)}>
+        <Form.Item label="DA 设备 UUID">
+          <Input value={device} onChange={(e) => setDevice(e.target.value)} />
+        </Form.Item>
+        <Button htmlType="submit" disabled={!validDevice(device)}>
+          打开设备
+        </Button>
+      </Form>
     </>
   )
 }
 export function ComputerDetail() {
-  const { deviceId = '', tab = 'status' } = useParams()
-  return <ComputerWorkspace key={deviceId} deviceId={deviceId} tab={tab} />
-}
-export function ComputerWorkspace({
-  deviceId,
-  tab = 'status',
-  compact = false,
-  onExpand,
-}: {
-  deviceId: string
-  tab?: string
-  compact?: boolean
-  onExpand?: (tab: string) => void
-}) {
-  const r = useDemoDa(),
-    location = useLocation(),
-    navigate = useNavigate(),
-    [previewTab, setPreviewTab] = useState('status')
-  const reader = useRead((signal) => r.client.computer(deviceId, signal), deviceId)
-  const names = [
-    ['status', '访问状态'],
-    ['assets', '资产归属'],
-    ['accounts', '账号与绑定'],
-    ['passkeys', 'Passkey'],
-    ['recovery', '恢复与轮换'],
-    ['diagnostics', '诊断与修复'],
-  ]
-  const active = compact ? previewTab : names.some(([id]) => id === tab) ? tab : 'status'
-  const computer = reader.data
+  const { deviceId = '', tab = 'status' } = useParams(),
+    navigate = useNavigate()
+  if (!validDevice(deviceId)) return <Alert type="error" title="无效的 DA 设备标识" />
   return (
-    <section>
-      <ReadState {...reader} />
-      {computer && (
-        <>
-          {!compact && <Link to={`/computers${location.search}`}>返回计算机目录</Link>}
-          <div className="da-toolbar">
-            <div>
-              <h1>{computer.name}</h1>
-              <p>
-                {label(computer.platform)} · 最近设备观察 {utc(computer.lastObservedAt)}
-              </p>
-              <p>Endpoint {computer.id}</p>
-            </div>
-            {compact && <Button onClick={() => onExpand?.(active)}>打开完整页面</Button>}
-          </div>
-          <div className="da-panel">
-            <Tabs
-              activeKey={active}
-              onChange={(next) =>
-                compact
-                  ? setPreviewTab(next)
-                  : navigate(
-                      `/computers/${encodeURIComponent(deviceId)}/${next}${location.search}`,
-                      { replace: true },
-                    )
-              }
-              destroyOnHidden
-              items={names.map(([key, title]) => ({
-                key: key!,
-                label: title!,
-                children:
-                  key === 'status' ? (
-                    <StatusPanel device={computer} />
-                  ) : key === 'assets' ? (
-                    <AssetsPanel device={computer} />
-                  ) : key === 'accounts' ? (
-                    <AccountsPanel device={computer} />
-                  ) : key === 'passkeys' ? (
-                    <PasskeysPanel device={computer} />
-                  ) : key === 'recovery' ? (
-                    <RecoveryPanel device={computer} />
-                  ) : (
-                    <>
-                      <h2>诊断与修复</h2>
-                      <p>
-                        {computer.name} · {computer.platform} · {utc(computer.lastObservedAt)}
-                      </p>
-                      <p>服务端受理与设备观察分别核对；此页不推断设备效果。</p>
-                      <Link to={`/audit?device=${encodeURIComponent(deviceId)}`}>
-                        查看此计算机时间线
-                      </Link>
-                    </>
-                  ),
-              }))}
-            />
-          </div>
-        </>
-      )}
-    </section>
+    <>
+      <Link to="/computers">返回设备定位</Link>
+      <h1>设备 {deviceId}</h1>
+      <Tabs
+        activeKey={tab}
+        onChange={(key) => navigate(`/computers/${deviceId}/${key}`)}
+        destroyOnHidden
+        items={[
+          {
+            key: 'status',
+            label: '访问状态',
+            children: <DeviceStatus key={deviceId} device={deviceId} />,
+          },
+          {
+            key: 'accounts',
+            label: '账号与绑定',
+            children: <BindingPanel key={deviceId} device={deviceId} />,
+          },
+          {
+            key: 'recovery',
+            label: '恢复与轮换',
+            children: <RecoveryPanel key={deviceId} device={deviceId} />,
+          },
+          {
+            key: 'registration',
+            label: '注册与修复',
+            children: <Registration key={deviceId} device={deviceId} />,
+          },
+        ]}
+      />
+    </>
+  )
+}
+function DeviceStatus({ device }: { device: string }) {
+  const r = useDa(),
+    [binding, setBinding] = useState(''),
+    [selected, setSelected] = useState<string | null>(null),
+    [kind, setKind] = useState<'status' | 'application'>('status'),
+    [cursor, setCursor] = useState<string | null>(null)
+  const status = useRead((signal) => r.client.status(device, signal), device),
+    inventory = useRead((signal) => r.client.inventory(device, signal), device),
+    configuration = useRead((signal) => r.client.configurationDiagnostics(device, signal), device),
+    reports = useRead(
+      (signal) => r.client.reports(device, kind, cursor, signal),
+      `${device}/${kind}/${cursor}`,
+    ),
+    platform = useRead(
+      (signal) => r.client.platformStatus(device, selected, signal),
+      `${device}/${selected}`,
+    ),
+    platformConfig = useRead((signal) => r.client.platformConfiguration(device, signal), device)
+  return (
+    <>
+      <h2>组件与健康</h2>
+      <ReadState {...status} />
+      <Facts value={status.data} />
+      <h2>资产观测</h2>
+      <ReadState {...inventory} />
+      <Facts value={inventory.data} />
+      <h2>配置目标与实际应用</h2>
+      <ReadState {...configuration} />
+      <Facts value={configuration.data} />
+      <h2>Platform SSO</h2>
+      <Form layout="inline" onFinish={() => setSelected(binding || null)}>
+        <Form.Item label="用户绑定 UUID（留空查看设备级状态）">
+          <Input value={binding} onChange={(e) => setBinding(e.target.value)} />
+        </Form.Item>
+        <Button htmlType="submit" disabled={!!binding && !validDevice(binding)}>
+          读取所选绑定状态
+        </Button>
+      </Form>
+      <ReadState {...platform} />
+      <Facts value={platform.data} />
+      <details>
+        <summary>Platform SSO 配置</summary>
+        <ReadState {...platformConfig} />
+        <Facts value={platformConfig.data} />
+      </details>
+      <h2>报告历史</h2>
+      <Select
+        aria-label="报告类型"
+        value={kind}
+        options={['status', 'application'].map((value) => ({ value, label: value }))}
+        onChange={(v) => {
+          setKind(v)
+          setCursor(null)
+        }}
+      />
+      <ReadState {...reports} />
+      <Facts value={reports.data?.items} />
+      <Space>
+        <Button onClick={() => setCursor(null)}>首页</Button>
+        <Button
+          disabled={!reports.data?.nextCursor}
+          onClick={() => setCursor(reports.data?.nextCursor ?? null)}
+        >
+          下一页报告
+        </Button>
+      </Space>
+      <p>设备自报与独立验证分别显示；配置可读不证明注册或登录就绪。</p>
+    </>
+  )
+}
+function Registration({ device }: { device: string }) {
+  const r = useDa(),
+    [csr, setCsr] = useState(''),
+    [secret, setSecret] = useState(''),
+    [expires, setExpires] = useState(600),
+    [mode, setMode] = useState<'grant' | 'repair'>('repair'),
+    [result, setResult] = useState<unknown>(),
+    grant = useMutation(`${device}/registration/grant`),
+    revoke = useMutation(`${device}/registration/revoke`)
+  useEffect(() => {
+    const clear = () => {
+      if (document.hidden) setSecret('')
+    }
+    document.addEventListener('visibilitychange', clear)
+    return () => document.removeEventListener('visibilitychange', clear)
+  }, [])
+  async function issue() {
+    const input = { csr, secret, expiresInSeconds: expires }
+    setSecret('')
+    const value = await grant.run((operationId, signal) =>
+      mode === 'repair'
+        ? r.client.recoverRegistration(device, { operationId, ...input }, signal)
+        : r.client.grant({ operationId, ...input }, signal),
+    )
+    if (value) setResult(value)
+  }
+  return (
+    <>
+      <h2>注册与修复授权</h2>
+      <Select
+        aria-label="注册授权用途"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: 'grant', label: '注册授权' },
+          { value: 'repair', label: '修复授权' },
+        ]}
+      />
+      <Form layout="vertical" onFinish={() => void issue()}>
+        <Form.Item label="设备 CSR（Base64 DER）">
+          <Input.TextArea value={csr} onChange={(e) => setCsr(e.target.value)} />
+        </Form.Item>
+        <Form.Item label="设备 bootstrap secret">
+          <Input.Password
+            value={secret}
+            onChange={(e) => setSecret(e.target.value)}
+            autoComplete="off"
+          />
+        </Form.Item>
+        <Form.Item label="授权有效秒数">
+          <InputNumber
+            min={60}
+            max={604800}
+            value={expires}
+            onChange={(v) => setExpires(v ?? 600)}
+          />
+        </Form.Item>
+        <Button htmlType="submit" disabled={grant.locked || !secret || !csr}>
+          明确签发授权
+        </Button>
+      </Form>
+      <WriteStatus state={grant.state} />
+      <p>
+        此入口授权设备提交注册，不代表设备已经完成本机注册。未知结果保留原请求编号，不能恢复秘密。
+      </p>
+      <h2>撤销当前注册</h2>
+      <Button
+        danger
+        disabled={revoke.locked}
+        onClick={() =>
+          void revoke
+            .run((id, signal) => r.client.revokeRegistration(device, id, signal), true)
+            .then((value) => {
+              if (value) setResult(value)
+            })
+        }
+      >
+        明确撤销此 DA 注册
+      </Button>
+      <WriteStatus state={revoke.state} />
+      <p>撤销回执确认服务端事实，离线设备实际应用需要设备观察。</p>
+      <Facts value={result} />
+    </>
   )
 }

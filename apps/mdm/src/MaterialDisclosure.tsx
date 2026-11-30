@@ -67,7 +67,8 @@ export function MaterialDisclosure({
       disclosure?.device === target.device &&
       disclosure?.material === target.id &&
       disclosure?.version === target.version,
-    deadline = owns && state.expiresAt !== null ? state.expiresAt : until
+    deadline =
+      owns && state.expiresAt !== null ? Math.min(state.expiresAt, until ?? state.expiresAt) : until
   function clearOwned() {
     transfer.current?.abort()
     setSecret(null)
@@ -167,6 +168,10 @@ export function MaterialDisclosure({
           : await credentials.reveal(target, controller.signal)
         if (delivery.isCurrent(epoch) && !controller.signal.aborted) {
           setSecret(value.secret)
+          const localDeadline = Date.now() / 1000 + 30
+          setUntil((previous) =>
+            previous === null ? localDeadline : Math.min(previous, localDeadline),
+          )
           setUnknown(false)
         } else if (input) setUnknown(true)
       } catch (error) {

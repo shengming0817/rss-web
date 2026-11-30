@@ -6,22 +6,15 @@ import { createSession, type AuthenticationFlows } from '@rss/auth-core'
 import { createAuthPort, bindSession, type HostConfig } from '@rss/auth-http'
 import type { HttpTransport } from '@rss/api/identity'
 import { createDeviceAccessTransport } from '@rss/api/device-access'
-import {
-  createApplicationDirectoryClient,
-  createSecurityClient,
-  type DeviceAccessClient,
-  type SecurityClient,
-} from '@rss/device-access/client'
+import { createManagementClient, createSecurityClient } from '@rss/device-access/client'
 import { DaContext, identityKey, type DaRuntime, type WriteState } from './context'
-import { App, type DaDemoPresentation } from './App'
+import { App } from './App'
+import type { ComponentType } from 'react'
 import '@rss/core/styles/tokens.css'
 import 'virtual:rss-theme.css'
 import './ui/styles.css'
-export interface DemoComposition extends DaDemoPresentation {
-  clients: (owner: ReturnType<typeof createSession>) => {
-    client: DeviceAccessClient
-    security: SecurityClient
-  }
+export interface DemoComposition {
+  controls: ComponentType
 }
 export function createDeviceAccess(
   identity: HttpTransport,
@@ -49,14 +42,9 @@ export function createDeviceAccess(
     const runtime = useMemo<DaRuntime | null>(() => {
       if (!scope) return null
       const base = { session, tenant, writes, flows }
-      if (demo) return { ...base, source: 'demo', ...demo.clients(session) }
       return {
         ...base,
-        source: 'service',
-        client: createApplicationDirectoryClient(
-          bindSession(createDeviceAccessTransport(), session),
-          tenant,
-        ),
+        client: createManagementClient(bindSession(createDeviceAccessTransport(), session), tenant),
         security: createSecurityClient(bindSession(identity, session), tenant),
       }
     }, [scope])

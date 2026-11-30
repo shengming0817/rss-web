@@ -75,9 +75,8 @@ export function BindingEditor({
     permitted = devicePermission(permissions.value?.grants ?? [], device, 'account_write'),
     [known, setKnown] = useState(!isNew),
     read = useRead(
-      `${binding}/binding-detail/${device}/${id}/${known}/${permitted}`,
-      (signal) =>
-        known && permitted ? deviceAccess.binding(device, id, signal) : Promise.resolve(null),
+      `${binding}/binding-detail/${device}/${id}/${known}`,
+      (signal) => (known ? deviceAccess.binding(device, id, signal) : Promise.resolve(null)),
       { retryReadConflict: true },
     ),
     [form] = Form.useForm<Values>(),
@@ -183,7 +182,19 @@ export function BindingEditor({
   }
   async function recover() {
     if (!pending) return
-    const result = await action.run(() => deviceAccess.operation(device, pending.operationId))
+    const result = await action.run(async () => {
+      const value = await deviceAccess.operation(device, pending.operationId)
+      if (value.id !== id || value.revision !== pending.expectedRevision + 1)
+        throw new Error('Wrong original binding receipt')
+      if (
+        pending.action.kind === 'put' &&
+        (value.instance !== pending.action.instance ||
+          value.principal !== pending.action.principal ||
+          value.policy !== pending.action.policy)
+      )
+        throw new Error('Wrong original binding subject')
+      return value
+    })
     if (result.ok) {
       setReceipt(result.value)
       setKnown(true)
@@ -445,6 +456,12 @@ export function BindingEditor({
             'Submission unknown. Query the original operation without automatic replay.',
           )}
         />
+      )}
+      {read.value?.effectDetails && (
+        <details>
+          <summary>{l('账户效果与修复原因', 'Account effects and repair reasons')}</summary>
+          <pre>{JSON.stringify(read.value.effectDetails, null, 2)}</pre>
+        </details>
       )}
       {receipt && permitted && (
         <p>

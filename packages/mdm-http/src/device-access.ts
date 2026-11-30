@@ -37,6 +37,7 @@ function binding(value: unknown, device: string): Binding {
     receivedRevision: nullable(value.receivedRevision, positive),
     appliedRevision: nullable(value.appliedRevision, positive),
     effect: value.effect?.state ?? null,
+    effectDetails: value.effect,
   }
 }
 function challenge(value: { id: string; options: unknown }): AuthorizationChallenge {
@@ -92,6 +93,52 @@ export function createDeviceAccessAdapter(
   tenant: string,
 ): DeviceAccessPort {
   return {
+    applicationOperation: (input, signal) => {
+      if (input.configuration.kind !== 'relying_party')
+        throw new Error('Application receipt required')
+      const expected = input.configuration.id
+      return api.getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationOperationsByOperationId(
+        transport,
+        {
+          pathParams: { tenant, operationId: input.operationId },
+          query: { applicationId: expected },
+          signal,
+        },
+        (value) => {
+          if (
+            value.operationId !== input.operationId ||
+            value.applicationId !== expected ||
+            value.revision !== input.expectedRevision + 1
+          )
+            throw new Error('Wrong original application receipt')
+          return value
+        },
+      )
+    },
+    platformStatus: (device, bindingId, signal) =>
+      api.getApiV1TenantsByTenantApplePlatformSsoStatus(
+        transport,
+        {
+          pathParams: { tenant },
+          query: { deviceId: device, ...(bindingId ? { bindingId } : {}) },
+          signal,
+        },
+        (value) => {
+          if (value.device !== device || (bindingId && value.binding !== bindingId))
+            throw new Error('Wrong Platform SSO status')
+          return {
+            device: value.device,
+            binding: value.binding,
+            bindingGeneration: value.bindingGeneration,
+            deployment: value.deployment,
+            deviceRegistration: value.deviceRegistration,
+            userRegistration: value.userRegistration,
+            login: value.login,
+            passwordExchange: value.passwordExchange,
+            evidence: value.evidence.map((evidence) => ({ ...evidence })),
+          }
+        },
+      ),
     beginBinding: (device, id, input, signal) =>
       api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessBindingsByIdStepUp(
         transport,
@@ -249,4 +296,28 @@ export function createDeviceAccessAdapter(
         }),
       ),
   }
+}
+
+/** Native extension replaces the empty proof. Browser code never receives a device token. */
+export async function platformSsoLogin(
+  transport: HttpTransport,
+  tenant: string,
+  bindingId: string,
+  signal: AbortSignal,
+  assertCurrent: () => void,
+) {
+  const challenge = await api.postApiV1ApplePlatformSsoByTenantBrowserBegin(transport, {
+    pathParams: { tenant },
+    body: { bindingId: uuid(bindingId) },
+    signal,
+  })
+  assertCurrent()
+  if (signal.aborted || challenge.expiresAt * 1000 <= Date.now())
+    throw new DOMException('Authentication expired', 'AbortError')
+  await api.postApiV1ApplePlatformSsoByTenantBrowserComplete(transport, {
+    pathParams: { tenant },
+    body: { challengeId: challenge.id, nonce: challenge.nonce, proof: '' },
+    signal,
+  })
+  assertCurrent()
 }

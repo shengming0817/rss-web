@@ -24,6 +24,8 @@ const binding: Binding = {
 }
 function fixture(value = binding) {
   const port: DeviceAccessPort = {
+    applicationOperation: vi.fn(),
+    platformStatus: vi.fn(),
     beginBinding: vi.fn(),
     changeBinding: vi.fn(),
     enterpriseDetail: vi.fn(),

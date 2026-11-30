@@ -7,8 +7,7 @@ export function errorMessage(e: unknown): string {
     if (e.reason === 'busy') return '另一个认证任务正在结束，请稍后明确重试。'
     return errorMessage(e.original)
   }
-  if (e instanceof CapabilityUnavailable)
-    return '当前能力尚未接入。演示入口提供明确标识的接口数据。'
+  if (e instanceof CapabilityUnavailable) return '当前浏览器不支持所需认证能力。'
   if (isRssApiError(e)) {
     if (e.cause === 'aborted') return '操作已取消；已发出的写入结果仍需核对。'
     if (e.cause === 'wire') {
@@ -27,6 +26,7 @@ export function errorMessage(e: unknown): string {
 }
 export function uncertain(e: unknown) {
   if (e instanceof CredentialWriteNotDispatched) return false
+  if (isRssApiError(e) && e.cause === 'client') return false
   return !isRssApiError(e) || e.cause !== 'wire' || !e.status || e.status >= 500
 }
 export function needsProof(e: unknown): boolean {
@@ -44,6 +44,24 @@ export function label(v: string | null) {
   if (v === null) return '未观察'
   const labels: Record<string, string> = {
     unknown: '未知',
+    unobserved: '尚无当前观察',
+    historical: '历史注册',
+    current: '当前注册',
+    trusted: '已验证部署',
+    untrusted: '未受信部署',
+    conflict: '证据冲突',
+    incomplete: '尚未就绪',
+    recovering: '恢复中',
+    ready: '可用',
+    awaiting_export: '等待签名导出',
+    offline_pending: '离线待应用',
+    received: '已接收',
+    verified_applied: '已验证应用',
+    pending_application: '待设备应用',
+    reconciling: '核对中',
+    superseded: '已替代',
+    unchanged: '未发生变更',
+    retired: '已退休',
     pending: '等待',
     accepted: '已受理',
     completed: '操作已完成',
@@ -58,7 +76,6 @@ export function label(v: string | null) {
     local_only: '仅本机',
     verified: '已核验',
     unverified: '待核验',
-    superseded: '已替代',
     draft: '草稿',
     published: '已发布',
     standard: '普通用户',

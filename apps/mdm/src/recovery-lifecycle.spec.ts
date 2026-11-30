@@ -503,3 +503,18 @@ it('hides denied recovery metadata during retry while retaining an unknown origi
   await click('显式重提原版本撤销')
   expect(revoke.mock.calls[1]).toEqual(original)
 })
+it('expires every ordinary disclosure after thirty seconds without a purpose deadline', async () => {
+  vi.useFakeTimers()
+  const f = fixture(),
+    reveal = vi
+      .fn<RecoveryCredentials['reveal']>()
+      .mockResolvedValue({ material: material(), secret: 'short-lived-secret' })
+  await render(disclosure(f.runtime, inject<RecoveryCredentials>({ reveal })))
+  await click('披露此精确材料')
+  expect(host.textContent).toContain('short-lived-secret')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001)
+  })
+  expect(host.textContent).not.toContain('short-lived-secret')
+  expect(reveal).toHaveBeenCalledOnce()
+})

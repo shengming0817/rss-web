@@ -42,7 +42,7 @@ export function EnterpriseEditor({
 }) {
   const formName = useId()
   const l = labels(locale),
-    { deviceAccess, authorization, binding } = useAdministration(runtime),
+    { deviceAccess, authorization, binding, operationDiagnostics } = useAdministration(runtime),
     permissions = useRead(`${binding}/enterprise-write`, authorization.effective),
     canWrite =
       permissions.value?.grants.some(
@@ -59,6 +59,7 @@ export function EnterpriseEditor({
     [context, setContext] = useState<OperationAuthorizationContext | null>(null),
     [approved, setApproved] = useState(false),
     [outcome, setOutcome] = useState('none'),
+    [originalConfirmed, setOriginalConfirmed] = useState(false),
     [observed, setObserved] = useState<EnterpriseDetail | null>(null),
     action = useAction(),
     proof = useOperationAuthorization(runtime, context, canWrite, () => setApproved(false))
@@ -133,6 +134,34 @@ export function EnterpriseEditor({
       read.reload()
     }
   }
+  async function recoverOriginal() {
+    if (!pending) return
+    const epoch = proof.delivery.capture()
+    const result = await action.run(async () => {
+      if (pending.configuration.kind === 'relying_party')
+        return deviceAccess.applicationOperation(pending)
+      const client = operationDiagnostics.da
+      if (!client) throw new Error('DA diagnostics unavailable')
+      const detail = await client.operation({
+        owner: 'enterprise_configuration',
+        operationId: pending.operationId,
+      })
+      const receipt = detail.originalResult
+      if (
+        receipt.availability !== 'available' ||
+        receipt.value.operationId !== pending.operationId ||
+        receipt.value.object !== pending.configuration.person.principal ||
+        receipt.value.revision !== pending.expectedRevision + 1
+      )
+        throw new Error('Original subject receipt unavailable')
+      return receipt.value
+    })
+    if (result.ok && proof.delivery.isCurrent(epoch)) {
+      setOriginalConfirmed(true)
+      setOutcome('confirmed')
+      onChanged()
+    }
+  }
   async function refresh() {
     const target = pending ? enterpriseId(pending.configuration) : id
     if (!target) return
@@ -149,6 +178,7 @@ export function EnterpriseEditor({
       setPending(null)
       setContext(null)
       setOutcome('none')
+      setOriginalConfirmed(false)
       setObserved(null)
       setApproved(false)
       read.reload()
@@ -305,7 +335,7 @@ export function EnterpriseEditor({
               {l('验证此企业配置用途', 'Verify enterprise configuration purpose')}
             </Button>
             <Button
-              disabled={action.busy || (outcome === 'unknown' && !observed)}
+              disabled={action.busy || (outcome === 'unknown' && !originalConfirmed)}
               onClick={() => void finish()}
             >
               {outcome === 'unknown'
@@ -339,6 +369,11 @@ export function EnterpriseEditor({
             {l('确认保存企业配置', 'Save confirmed enterprise configuration')}
           </Button>
         </>
+      )}
+      {outcome === 'unknown' && pending && (
+        <Button disabled={action.busy} onClick={() => void recoverOriginal()}>
+          {l('查询原企业配置回执', 'Read original application receipt')}
+        </Button>
       )}
       <Button disabled={action.busy || (!pending && !id)} onClick={() => void refresh()}>
         {l('刷新当前配置以核对', 'Read current configuration for comparison')}

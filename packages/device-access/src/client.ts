@@ -1,137 +1,19 @@
-import type { DirectoryQuery } from '@rss/api/mdm-query'
-import type { Challenge } from './clients/security'
+import * as api from '@rss/api/da-operations'
+import * as schemas from '@rss/api/da-schemas'
+import type { HttpTransport } from '@rss/api/identity'
+import { queryParameters, type DirectoryQuery } from '@rss/api/mdm-query'
 import type {
-  Application,
-  ApplicationDetail,
-  DirectoryPage,
-  ApplicationInput,
-  Assignment,
-  AuditEntry,
-  Binding,
-  Capabilities,
-  Computer,
-  Configuration,
-  ConfigurationInput,
+  BindingInput,
+  ConfigurationChange,
+  CredentialPolicy,
+  CredentialRequest,
+  EnterpriseChange,
+  GrantRequest,
   Credential,
-  Material,
-  OriginalOperation,
-  Page,
-  PasskeyRecord,
-  Person,
 } from './model'
-export interface BindingInput {
-  operationId: string
-  expectedRevision: number
-  action:
-    | {
-        kind: 'put'
-        instance: string
-        principal: string
-        policy: string
-        account:
-          | { kind: 'create'; platform: 'windows' | 'macos'; name: string }
-          | {
-              kind: 'existing'
-              account:
-                | { platform: 'macos'; generatedUid: string }
-                | {
-                    platform: 'windows'
-                    sid: string
-                    authority:
-                      | { kind: 'local' }
-                      | { kind: 'active_directory'; domainSid: string }
-                      | { kind: 'entra'; tenantId: string; objectId: string }
-                  }
-            }
-      }
-    | { kind: 'reset_factors' }
-    | { kind: 'unbind'; disposition: 'keep' | 'disable' | 'standard' }
-}
-export interface ApplicationDirectoryClient {
-  applications(query: DirectoryQuery, signal: AbortSignal): Promise<DirectoryPage<Application>>
-  readApplication(record: string, signal: AbortSignal): Promise<ApplicationDetail>
-}
-export interface DeviceAccessClient extends ApplicationDirectoryClient {
-  capabilities: Capabilities
-  computers(query: DirectoryQuery, signal: AbortSignal): Promise<DirectoryPage<Computer>>
-  viewComputers(
-    reference: { kind: 'endpoint' | 'association'; id: string },
-    signal: AbortSignal,
-  ): Promise<Computer[]>
-  computer(device: string, signal: AbortSignal): Promise<Computer>
-  bindings(
-    device: string,
-    query: DirectoryQuery,
-    signal: AbortSignal,
-  ): Promise<DirectoryPage<Binding>>
-  binding(device: string, id: string, signal: AbortSignal): Promise<Binding>
-  changeBinding(
-    device: string,
-    id: string,
-    input: BindingInput,
-    signal: AbortSignal,
-  ): Promise<Binding>
-  bindingOperation(device: string, id: string, signal: AbortSignal): Promise<Binding>
-  assignment(device: string, signal: AbortSignal): Promise<Assignment>
-  people(signal: AbortSignal): Promise<Person[]>
-  assign(
-    device: string,
-    input: {
-      operationId: string
-      expectedRevision: number
-      assignee: Person | null
-      owner: Person | null
-    },
-    signal: AbortSignal,
-  ): Promise<Assignment>
-  passkeys(device: string, cursor: string | null, signal: AbortSignal): Promise<Page<PasskeyRecord>>
-  materials(
-    device: string,
-    query: DirectoryQuery,
-    signal: AbortSignal,
-  ): Promise<DirectoryPage<Material>>
-  material(device: string, id: string, version: number, signal: AbortSignal): Promise<Material>
-  materialChallenge(
-    device: string,
-    material: Material,
-    operationId: string,
-    signal: AbortSignal,
-  ): Promise<Challenge>
-  applicationChallenge(input: ApplicationInput, signal: AbortSignal): Promise<Challenge>
-  bindingChallenge(
-    device: string,
-    id: string,
-    input: BindingInput,
-    signal: AbortSignal,
-  ): Promise<Challenge>
-  reveal(
-    device: string,
-    material: Material,
-    operationId: string,
-    signal: AbortSignal,
-  ): Promise<string>
-  rotate(
-    device: string,
-    material: Material,
-    operationId: string,
-    signal: AbortSignal,
-  ): Promise<OriginalOperation>
-  operation(
-    device: string | null,
-    id: string,
-    signal: AbortSignal,
-  ): Promise<OriginalOperation | null>
-  configurations(cursor: string | null, signal: AbortSignal): Promise<Page<Configuration>>
-  readConfiguration(id: string, signal: AbortSignal): Promise<Configuration>
-  configuration(input: ConfigurationInput, signal: AbortSignal): Promise<Configuration>
-  scopes(signal: AbortSignal): Promise<Person[]>
-  application(input: ApplicationInput, signal: AbortSignal): Promise<Application>
-  audit(
-    device: string | null,
-    cursor: string | null,
-    signal: AbortSignal,
-  ): Promise<Page<AuditEntry>>
-}
+import { challenge } from './clients/security'
+import type { Challenge } from './clients/security'
+import { same } from './model/decode'
 export interface SecurityClient {
   list(signal: AbortSignal): Promise<Credential[]>
   register(label: string, signal: AbortSignal): Promise<Credential>
@@ -140,18 +22,324 @@ export interface SecurityClient {
   prove(value: Challenge, signal: AbortSignal): Promise<void>
   cancel(): Promise<void>
 }
-export { createApplicationDirectoryClient } from './clients/enterprise'
+export function createManagementClient(transport: HttpTransport, tenant: string) {
+  return {
+    configurations: (query: DirectoryQuery, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminConfigurations(transport, {
+        pathParams: { tenant },
+        query: queryParameters(query),
+        signal,
+      }),
+    configuration: (id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminConfigurationsById(
+        transport,
+        { pathParams: { tenant, id }, signal },
+        (value) => {
+          same(value.id, id)
+          return value
+        },
+      ),
+    configurationVersions: (id: string, cursor: string | null, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminConfigurationsByIdVersions(transport, {
+        pathParams: { tenant, id },
+        query: { limit: 100, ...(cursor ? { cursor } : {}) },
+        signal,
+      }),
+    configurationOperation: (id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminConfigurationOperationsById(transport, {
+        pathParams: { tenant, id },
+        signal,
+      }),
+    publish: (body: ConfigurationChange, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDeviceAccessConfigurations(
+        transport,
+        { pathParams: { tenant }, body, signal },
+        (value) => {
+          same(value.id, body.publication.id)
+          same(value.version, body.publication.version)
+          same(value.revision, body.expectedRevision + 1)
+          return value
+        },
+      ),
+    configurationChallenge: (body: ConfigurationChange, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDeviceAccessConfigurationsStepUp(
+        transport,
+        { pathParams: { tenant }, body, signal },
+        challenge,
+      ),
+    configurationDiagnostics: (device: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminDevicesByDeviceConfiguration(transport, {
+        pathParams: { tenant, device },
+        signal,
+      }),
+    inventory: (device: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminDevicesByDeviceInventory(transport, {
+        pathParams: { tenant, device },
+        signal,
+      }),
+    status: (device: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaAdminDevicesByDeviceStatus(transport, {
+        pathParams: { tenant, device },
+        signal,
+      }),
+    reports: (
+      device: string,
+      kind: 'status' | 'application',
+      cursor: string | null,
+      signal: AbortSignal,
+    ) =>
+      api.getApiV1TenantsByTenantDaAdminDevicesByDeviceReports(transport, {
+        pathParams: { tenant, device },
+        query: { kind, limit: 100, ...(cursor ? { cursor } : {}) },
+        signal,
+      }),
+    platformConfiguration: (device: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantApplePlatformSsoConfiguration(transport, {
+        pathParams: { tenant },
+        query: { deviceId: device },
+        signal,
+      }),
+    platformStatus: (device: string, bindingId: string | null, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantApplePlatformSsoStatus(transport, {
+        pathParams: { tenant },
+        query: { deviceId: device, ...(bindingId ? { bindingId } : {}) },
+        signal,
+      }),
+    bindings: (device: string, query: DirectoryQuery, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccess(transport, {
+        pathParams: { tenant, device },
+        query: queryParameters(query),
+        signal,
+      }),
+    binding: (device: string, id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessBindingsById(
+        transport,
+        { pathParams: { tenant, device, id }, signal },
+        (value) => {
+          same(value.device, device)
+          same(value.id, id)
+          return value
+        },
+      ),
+    changeBinding: (device: string, id: string, body: BindingInput, signal: AbortSignal) =>
+      api.putApiV1TenantsByTenantDevicesByDeviceDeviceAccessBindingsById(
+        transport,
+        { pathParams: { tenant, device, id }, body, signal },
+        (value) => {
+          same(value.device, device)
+          same(value.id, id)
+          same(value.operationId, body.operationId)
+          same(value.revision, body.expectedRevision + 1)
+          if (body.action.kind === 'put') {
+            same(value.instance, body.action.instance)
+            same(value.principal, body.action.principal)
+            same(value.policy, body.action.policy)
+          }
+          return value
+        },
+      ),
+    bindingChallenge: (device: string, id: string, body: BindingInput, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessBindingsByIdStepUp(
+        transport,
+        { pathParams: { tenant, device, id }, body, signal },
+        challenge,
+      ),
+    bindingOperation: (device: string, id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsById(
+        transport,
+        { pathParams: { tenant, device, id }, signal },
+        (value) => {
+          same(value.device, device)
+          same(value.operationId, id)
+          return value
+        },
+      ),
+    execution: (device: string, id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdExecution(transport, {
+        pathParams: { tenant, device, id },
+        signal,
+      }),
+    offboarding: (device: string, id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboarding(transport, {
+        pathParams: { tenant, device, id },
+        signal,
+      }),
+    materials: (device: string, query: DirectoryQuery, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessMaterials(transport, {
+        pathParams: { tenant, device },
+        query: queryParameters(query),
+        signal,
+      }),
+    materialChallenge: (
+      device: string,
+      id: string,
+      version: number,
+      operationId: string,
+      signal: AbortSignal,
+    ) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessMaterialsByIdVersionsByVersionStepUp(
+        transport,
+        { pathParams: { tenant, device, id, version }, body: { operationId }, signal },
+        challenge,
+      ),
+    reveal: (
+      device: string,
+      id: string,
+      version: number,
+      operationId: string,
+      signal: AbortSignal,
+    ) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessMaterialsByIdVersionsByVersionSecret(
+        transport,
+        { pathParams: { tenant, device, id, version }, body: { operationId }, signal },
+        (value) => {
+          same(value.material.id, id)
+          same(value.material.version, version)
+          same(value.material.binding.device, device)
+          same(value.material.binding.subject.kind, 'rss_login')
+          return value
+        },
+      ),
+    credentialPolicy: (device: string, version: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialPoliciesByVersion(
+        transport,
+        { pathParams: { tenant, device, version }, signal },
+        (value) => {
+          same(value.device, device)
+          same(value.version, version)
+          return value
+        },
+      ),
+    publishCredentialPolicy: (device: string, body: CredentialPolicy, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialPolicies(transport, {
+        pathParams: { tenant, device },
+        body,
+        signal,
+      }),
+    requestCredential: (device: string, body: CredentialRequest, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialOperations(transport, {
+        pathParams: { tenant, device },
+        body,
+        signal,
+      }),
+    credentialOperation: (device: string, id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDevicesByDeviceDeviceAccessCredentialOperationsById(
+        transport,
+        { pathParams: { tenant, device, id }, signal },
+        (value) => {
+          same(value.device, device)
+          same(value.request.operationId, id)
+          return value
+        },
+      ),
+    enterprise: (query: DirectoryQuery, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDeviceAccessEnterpriseConfiguration(transport, {
+        pathParams: { tenant },
+        query: queryParameters(query),
+        signal,
+      }),
+    enterpriseDetail: (id: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationById(
+        transport,
+        { pathParams: { tenant, id }, signal },
+        (value) => {
+          same(value.id, id)
+          return value
+        },
+      ),
+    changeEnterprise: (body: EnterpriseChange, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDeviceAccessEnterpriseConfiguration(
+        transport,
+        { pathParams: { tenant }, body, signal },
+        (value) => {
+          const id =
+            value.kind === 'relying_party'
+              ? `rp:${value.value.id}`
+              : value.kind === 'subject'
+                ? `subject:${value.value.provider}:${value.value.person.principal}`
+                : `windows:${value.value.bindingId}`
+          const detail = { id, ...value }
+          if (
+            !schemas.getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationByIdResponse.validateRoot(
+              detail,
+            )
+          )
+            throw new Error('Invalid enterprise record')
+          same(value.kind, body.configuration.kind)
+          if (value.kind !== 'windows_key') same(value.value.revision, body.expectedRevision + 1)
+          return detail
+        },
+      ),
+    enterpriseChallenge: (body: EnterpriseChange, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationStepUp(
+        transport,
+        { pathParams: { tenant }, body, signal },
+        challenge,
+      ),
+    applicationOperation: (operationId: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationOperationsByOperationId(
+        transport,
+        { pathParams: { tenant, operationId }, signal },
+        (value) => {
+          same(value.operationId, operationId)
+          return value
+        },
+      ),
+    grant: (body: GrantRequest, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDaGrants(transport, { pathParams: { tenant }, body, signal }),
+    recoverRegistration: (id: string, body: GrantRequest, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDaDevicesByIdRegistrationRecoveryGrants(transport, {
+        pathParams: { tenant, id },
+        body,
+        signal,
+      }),
+    revokeRegistration: (device: string, operationId: string, signal: AbortSignal) =>
+      api.postApiV1TenantsByTenantDaDevicesByDeviceRegistrationRevoke(transport, {
+        pathParams: { tenant, device },
+        body: { operationId },
+        signal,
+      }),
+    exportConfiguration: (
+      body: api.postApiV1TenantsByTenantDaConfigurationsContract.Body.Root,
+      signal: AbortSignal,
+    ) =>
+      api.postApiV1TenantsByTenantDaConfigurations(transport, {
+        pathParams: { tenant },
+        body,
+        signal,
+      }),
+    exportOperation: (operation: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaConfigurationOperationsByOperation(transport, {
+        pathParams: { tenant, operation },
+        signal,
+      }),
+    templates: (operation: string, signal: AbortSignal) =>
+      api.getApiV1TenantsByTenantDaConfigurationOperationsByOperationTemplates(transport, {
+        pathParams: { tenant, operation },
+        signal,
+      }),
+    offboardingIdentity: (
+      device: string,
+      id: string,
+      body: api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboardingIdentityContract.Body.Root,
+      signal: AbortSignal,
+    ) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboardingIdentity(
+        transport,
+        { pathParams: { tenant, device, id }, body, signal },
+      ),
+    offboardingIdp: (
+      device: string,
+      id: string,
+      body: api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboardingIdpContract.Body.Root,
+      signal: AbortSignal,
+    ) =>
+      api.postApiV1TenantsByTenantDevicesByDeviceDeviceAccessOperationsByIdOffboardingIdp(
+        transport,
+        { pathParams: { tenant, device, id }, body, signal },
+      ),
+  }
+}
+export type DeviceAccessClient = ReturnType<typeof createManagementClient>
 export { createSecurityClient } from './clients/security'
-
 export type { Challenge } from './clients/security'
-
-export {
-  bindingColumns,
-  materialColumns,
-  applicationColumns,
-  computerColumns,
-  bindingDirectory,
-  materialDirectory,
-  applicationDirectory,
-  computerDirectory,
-} from './clients/directory'

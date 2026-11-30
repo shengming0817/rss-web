@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { routes } from './generated/da/routes'
 import { decodeIdentityError } from './identity'
 import { errorResponses } from './generated/da/errors'
 import { execute } from './transport'
@@ -6,7 +7,6 @@ import { clientError, identityWireFailure } from './wire-error'
 import type { HttpTransport, NoContentRequest, RequestOptions } from './types'
 
 const configPath = '/api/v1/da-host/config.json'
-const directoryPath = '/api/v1/tenants/{tenant}/device-access/enterprise/configuration'
 
 function decodeDaError(status: number, value: unknown, retryAfter?: unknown) {
   const identity = decodeIdentityError(status, value, retryAfter)
@@ -19,24 +19,29 @@ function decodeDaError(status: number, value: unknown, retryAfter?: unknown) {
   return identityWireFailure(status, code)
 }
 
-/** Standalone DA's public configuration and Cookie-only generated directory reads. */
+/** Cookie-only DA management over the generated browser contract. No replay. */
 export function createDeviceAccessTransport(): HttpTransport {
   const instance = axios.create({ baseURL: '' })
   return {
     async request(options: NoContentRequest | RequestOptions<unknown>) {
       const { path, method, contract } = options
+      const host = !contract && method === 'GET' && path === configPath
       if (
-        method !== 'GET' ||
-        Object.keys(options.headers ?? {}).length ||
-        'responseType' in options ||
-        (contract
-          ? contract.method !== method ||
+        (!host &&
+          (!contract ||
+            contract.method !== method ||
             contract.path !== path ||
-            (path !== directoryPath && path !== directoryPath + '/{id}')
-          : path !== configPath)
+            !routes.some((route) => route.method === method && route.path === path))) ||
+        'responseType' in options ||
+        Object.entries(options.headers ?? {}).some(
+          ([key, value]) =>
+            !(
+              ['x-identity-request', 'x-csrf-token'].includes(key.toLowerCase()) && method !== 'GET'
+            ) && !(key.toLowerCase() === 'content-type' && value === contract?.contentType),
+        )
       )
         throw clientError()
-      return execute(instance, 30_000, options, decodeDaError)
+      return execute(instance, 30_000, options, decodeDaError, !!contract)
     },
   } as HttpTransport
 }

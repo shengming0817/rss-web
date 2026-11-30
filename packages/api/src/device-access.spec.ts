@@ -6,7 +6,6 @@ import { it, expect, vi } from 'vitest'
 import axios from 'axios'
 import AxiosMockAdapter from 'axios-mock-adapter'
 import { createDeviceAccessTransport, loadDeviceAccessHostConfig } from './device-access'
-import { createDeviceAccessDemoTransport } from './device-access-demo'
 it('uses the generated DA reads and exact host configuration on one origin', async () => {
   const instance = axios.create()
   const mock = new AxiosMockAdapter(instance)
@@ -83,32 +82,4 @@ it('uses the generated DA reads and exact host configuration on one origin', asy
     }),
   ).rejects.toMatchObject({ cause: 'client' })
   mock.restore()
-})
-it('allows candidate endpoints only through a loopback-only explicit demo factory', async () => {
-  vi.stubGlobal('window', { location: { hostname: 'evil.example' } })
-  expect(() => createDeviceAccessDemoTransport()).toThrow()
-  vi.stubGlobal('window', { location: { hostname: '127.0.0.1' } })
-  const instance = axios.create(),
-    mock = new AxiosMockAdapter(instance),
-    spy = vi.spyOn(axios, 'create').mockReturnValueOnce(instance),
-    transport = createDeviceAccessDemoTransport()
-  spy.mockRestore()
-  mock.onAny().reply(200, { items: [] })
-  await transport.request({
-    method: 'GET',
-    path: '/api/da-demo/computers',
-    successStatus: 200,
-    decode: (v) => v,
-  })
-  expect(mock.history.get).toHaveLength(1)
-  await expect(
-    transport.request({
-      method: 'GET',
-      path: '/api/v1/tenants/{tenant}/devices',
-      successStatus: 200,
-      decode: (v) => v,
-    }),
-  ).rejects.toMatchObject({ cause: 'client' })
-  mock.restore()
-  vi.unstubAllGlobals()
 })
