@@ -39,3 +39,42 @@ it('reads current owner observations through the injected executor and preserves
     }),
   )
 })
+
+it.each(['commit_unknown', 'rollback_failed'])(
+  'preserves the exact relay reason %s independently of recovery and readiness',
+  async (reason) => {
+    const phases = [
+      { name: 'recovery', state: 'healthy' },
+      { name: 'relay', state: 'failed', reason },
+    ]
+    const request = vi.fn(async (input: RequestOptions<unknown>) =>
+      input.decode({
+        alive: true,
+        ready: false,
+        channels: [],
+        components: [
+          {
+            name: 'device_control',
+            mounted: true,
+            health: 'degraded',
+            readiness: 'not_ready',
+            reasons: [reason],
+            phases,
+          },
+        ],
+      }),
+    )
+    const adapter = createRuntimeDiagnosticsAdapter(
+      { request } as unknown as HttpTransport,
+      '11111111-1111-4111-8111-111111111111',
+    )
+    const snapshot = await adapter.snapshot()
+    expect(snapshot.ready).toBe(false)
+    expect(snapshot.components[0]).toMatchObject({
+      health: 'degraded',
+      readiness: 'not_ready',
+      reasons: [reason],
+      phases,
+    })
+  },
+)

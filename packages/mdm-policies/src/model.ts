@@ -424,6 +424,7 @@ export type EventProgress =
       readonly reference: EventOperation & { readonly kind: 'native' }
       readonly state:
         | 'queued'
+        | 'claimed'
         | 'published'
         | 'received'
         | 'applied'

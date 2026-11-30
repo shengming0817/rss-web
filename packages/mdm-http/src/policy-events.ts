@@ -53,33 +53,9 @@ function progress(value: unknown): EventProgress {
       throw new Error('Wrong event retirement')
     return { reference: { kind: 'retirement', id }, state: value.state }
   }
-  if (
-    typeof value.state !== 'string' ||
-    ![
-      'queued',
-      'published',
-      'received',
-      'applied',
-      'rejected',
-      'timed_out',
-      'superseded',
-      'cancelled',
-    ].includes(value.state)
-  )
-    throw new Error('Wrong event native state')
   // The generated native state is narrowed independently of the untagged progress union.
-  if (
-    value.state === 'queued' ||
-    value.state === 'published' ||
-    value.state === 'received' ||
-    value.state === 'applied' ||
-    value.state === 'rejected' ||
-    value.state === 'timed_out' ||
-    value.state === 'superseded' ||
-    value.state === 'cancelled'
-  )
-    return { reference: { kind: 'native', id }, state: value.state }
-  throw new Error('Unsupported native event progress')
+  if (typeof value.state !== 'string') throw new Error('Wrong event native state')
+  return { reference: { kind: 'native', id }, state: value.state }
 }
 function member(value: unknown): EventMember {
   const validators =

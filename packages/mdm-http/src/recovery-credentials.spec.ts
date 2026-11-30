@@ -243,6 +243,15 @@ it('projects native operation facts without claiming device verification', async
     authorization: 'authorized',
     observation: { scope: 'native_command', effect: 'unverified', receipts: [{ accepted: false }] },
   })
+  const claimed = fixture({
+    ...operation(),
+    commandStatus: 'claimed',
+    observation: { ...operation().observation, progress: 'unknown', receipts: [] },
+  })
+  expect(await claimed.core.operation(device, operationId)).toMatchObject({
+    commandStatus: 'claimed',
+    observation: { progress: 'unknown', effect: 'unverified', receipts: [] },
+  })
   const profile = fixture({
     ...operation(),
     task: { platform: 'macos', kind: 'install_profile', name: 'Escrow', objects: [] },

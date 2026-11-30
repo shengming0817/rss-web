@@ -103,6 +103,7 @@ export interface Accepted {
 }
 export type CommandStatus =
   | 'queued'
+  | 'claimed'
   | 'published'
   | 'received'
   | 'applied'

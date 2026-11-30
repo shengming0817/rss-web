@@ -138,6 +138,7 @@ const names: Record<string, readonly [string, string]> = {
   completed: ['已完成', 'Completed'],
   evaluating: ['评估中', 'Evaluating'],
   queued: ['已排队', 'Queued'],
+  claimed: ['已领取', 'Claimed'],
   published: ['已发布', 'Published'],
   projected: ['已投影', 'Projected'],
   pending_receipt: ['等待回执', 'Pending receipt'],
