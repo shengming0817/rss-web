@@ -66,7 +66,10 @@ try {
     .getByRole('alert')
     .getByText(/请检查已注册的扩展和用户绑定/)
     .waitFor()
-  assert.equal(await page.evaluate(async (url) => (await fetch(url)).status, session), 401)
+  assert.equal(
+    await page.evaluate(async (url) => (await globalThis.fetch(url)).status, session),
+    401,
+  )
   assert.equal(page.url(), login)
   assert.deepEqual(requests, ['begin', 'complete'])
   console.log(
