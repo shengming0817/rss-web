@@ -572,16 +572,33 @@ const loginModes = { disabled: '已停用', rss_factor: 'RSS 附加因子', whfb
 const fallbackModes = { local: '本机', attempt: '尝试平台认证', require: '要求平台认证' }
 
 function PublicationDetails({ publication }: { publication: Publication }) {
-  const { configuration: config, target } = publication
+  const { target } = publication
+  return (
+    <>
+      <DetailList
+        rows={[
+          ['配置', publication.id],
+          ['版本', publication.version],
+          ['修订', publication.revision],
+          ['分配目标', target.kind === 'device' ? target.device : '租户默认'],
+          ['覆盖配置', publication.enabled ? '启用' : '禁用'],
+          [
+            '强制管理',
+            publication.managedFields
+              .map((field) => (field === 'windows' ? 'Windows' : 'macOS'))
+              .join('、') || '无',
+          ],
+        ]}
+      />
+      <LoginConfigurationDetails config={publication.configuration} />
+    </>
+  )
+}
+export function LoginConfigurationDetails({ config }: { config: Publication['configuration'] }) {
   const mac = config.mac
   return (
     <DetailList
       rows={[
-        ['配置', publication.id],
-        ['版本', publication.version],
-        ['修订', publication.revision],
-        ['分配目标', target.kind === 'device' ? target.device : '租户默认'],
-        ['覆盖配置', publication.enabled ? '启用' : '禁用'],
         ['RSS 登录集成', config.enabled ? '启用' : '禁用'],
         ['首次关联', config.selfEnrollment ? '允许' : '禁用'],
         [
@@ -591,12 +608,6 @@ function PublicationDetails({ publication }: { publication: Publication }) {
             : config.role === 'standard'
               ? '普通用户'
               : '保持已有权限',
-        ],
-        [
-          '强制管理',
-          publication.managedFields
-            .map((field) => (field === 'windows' ? 'Windows' : 'macOS'))
-            .join('、') || '无',
         ],
         ['Windows 登录', loginModes[config.windows.kind]],
         [

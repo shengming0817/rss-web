@@ -573,6 +573,7 @@ function PolicyDetails({ policy }: { policy: CredentialPolicy }) {
         ['是否启用', policy.enabled ? '已启用' : '已停用'],
         ['生效时间', utc(policy.notBefore)],
         ['到期时间', utc(policy.expiresAt)],
+        ['单次运行有效期（秒）', policy.runLifetimeSeconds],
         ['绑定', 'binding' in operation ? operation.binding : undefined],
         ['绑定代际', 'bindingGeneration' in operation ? operation.bindingGeneration : undefined],
       ]}

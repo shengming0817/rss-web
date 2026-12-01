@@ -8,6 +8,7 @@ import { DetailList, ReadState, WriteStatus } from '../../ui/common'
 import { utc } from '../../services/status'
 import { BindingPanel } from './Bindings'
 import { RecoveryPanel } from './Recovery'
+import { LoginConfigurationDetails } from '../login-configurations/Configurations'
 export const validDevice = (id: string) =>
   /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) &&
   id !== '00000000-0000-0000-0000-000000000000'
@@ -154,6 +155,12 @@ function DeviceStatus({ device }: { device: string }) {
           ]}
         />
       )}
+      {configuration.data?.resolution.configuration && (
+        <details>
+          <summary>配置解析结果</summary>
+          <LoginConfigurationDetails config={configuration.data.resolution.configuration} />
+        </details>
+      )}
       <h2>Platform SSO</h2>
       <Form layout="inline" onFinish={() => setSelected(binding.toLowerCase() || null)}>
         <Form.Item label="用户绑定 UUID（留空查看设备级状态）" htmlFor="da-status-binding">
@@ -185,10 +192,11 @@ function DeviceStatus({ device }: { device: string }) {
           />
           <ul>
             {platform.data.evidence.map((evidence) => (
-              <li key={evidence.sequence}>
+              <li key={evidence.authority}>
                 {evidence.applicationId} {evidence.applicationVersion} · 配置{' '}
-                {evidence.policyVersion} ·{evidence.profileIdentifier} · 签发{' '}
-                {utc(evidence.issuedAt)} · 到期 {utc(evidence.expiresAt)}
+                {evidence.policyVersion} ·{evidence.profileIdentifier} ({evidence.profileUuid}) ·
+                签发方 {evidence.authority} · 签发 {utc(evidence.issuedAt)} · 到期{' '}
+                {utc(evidence.expiresAt)}
               </li>
             ))}
           </ul>
@@ -204,6 +212,7 @@ function DeviceStatus({ device }: { device: string }) {
               ['应用版本', platformConfig.data.configuration.applicationVersion],
               ['扩展', platformConfig.data.configuration.extensionId],
               ['配置描述文件', platformConfig.data.profile.identifier],
+              ['配置描述文件 UUID', platformConfig.data.profile.uuid],
               [
                 '注册信任',
                 platformConfig.data.registrationTrust === 'da_device_pop' ? 'DA 设备' : 'MDM 注册',
@@ -496,6 +505,7 @@ function DeviceReport({ observation }: { observation: Observation }) {
         ...('health' in report
           ? ([
               ['组件版本', report.clientVersion],
+              ['配置摘要', report.configurationDigest],
               ['组件健康', healthStates[report.health]],
               ['绑定健康', healthStates[report.binding]],
               ['因子健康', healthStates[report.factor]],
@@ -511,6 +521,7 @@ function DeviceReport({ observation }: { observation: Observation }) {
               ['配置自报', reportStates[report.state]],
               ['原操作', report.operationId],
               ['制品', report.artifact],
+              ['配置摘要', report.digest],
               ['诊断代码', report.error ?? undefined],
             ] as const)),
       ]}

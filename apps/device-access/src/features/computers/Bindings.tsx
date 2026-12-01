@@ -425,11 +425,7 @@ function OriginalBindingOperation({ device }: { device: string }) {
             ['任务编号', execution.data.taskId],
             ['设备接收', execution.data.received ? '已接收' : '尚未确认'],
             ['任务执行', executionStates[execution.data.execution]],
-            ['设备实际效果', execution.data.effect && effectStates[execution.data.effect.state]],
-            [
-              '设备失败原因',
-              execution.data.effect?.state === 'failed' ? execution.data.effect.reason : undefined,
-            ],
+            ...effectRows(execution.data.effect),
             ['取消', cancellationStates[execution.data.cancellation]],
             ['仍待清理', execution.data.cleanupPending ? '是' : '否'],
           ]}
@@ -624,6 +620,7 @@ function IdpDisposition({
   )
 }
 
+const accountRoles = { standard: '普通用户', administrator: '管理员' }
 const dispositions = { keep: '保留', disable: '停用', standard: '降为普通用户' }
 const serverStates = { pending: '待处理', active: '有效', revoked: '已撤销' }
 const accountSources = {
@@ -665,11 +662,7 @@ const nativeStates = {
 
 export function BindingDetails({ binding }: { binding: Binding | null | undefined }) {
   if (!binding) return null
-  const { account, accountIntent, effect } = binding
-  const mac = effect?.state === 'applied' ? effect.mac : null
-  const windows = effect?.state === 'applied' ? effect.windows : null
-  const hello =
-    effect?.state === 'whfb_retired' ? effect.facts : windows?.kind === 'whfb' ? windows : null
+  const { account, accountIntent } = binding
   return (
     <DetailList
       rows={[
@@ -694,6 +687,10 @@ export function BindingDetails({ binding }: { binding: Binding | null | undefine
               ? 'macOS'
               : null,
         ],
+        [
+          '目标账户权限',
+          binding.desired.role ? accountRoles[binding.desired.role] : '保持已有权限',
+        ],
         ['计划账户处置', dispositions[binding.accountDisposition]],
         [
           '账户标识',
@@ -717,25 +714,42 @@ export function BindingDetails({ binding }: { binding: Binding | null | undefine
             ? account.authority.objectId
             : undefined,
         ],
-        ['设备实际效果', effect && effectStates[effect.state]],
-        ['设备失败原因', effect?.state === 'failed' ? effect.reason : undefined],
-        [
-          '实际账户处置',
-          effect?.state === 'unbound' || effect?.state === 'whfb_retired'
-            ? dispositions[effect.disposition]
-            : undefined,
-        ],
-        ['Secure Token', mac ? nativeStates[mac.secureToken] : undefined],
-        ['Volume Owner', mac ? nativeStates[mac.volumeOwner] : undefined],
-        ['FileVault 解锁', mac ? nativeStates[mac.filevaultUnlock] : undefined],
-        ['Windows Hello 策略', hello ? nativeStates[hello.policy] : undefined],
-        ['Windows Hello 注册', hello ? nativeStates[hello.registration] : undefined],
-        ['Windows Hello 硬件密钥', hello ? nativeStates[hello.hardwareKey] : undefined],
-        [
-          '设备恢复材料版本',
-          windows?.kind === 'rss_factor' ? (windows.recovery?.version ?? null) : undefined,
-        ],
+        ...effectRows(binding.effect),
       ]}
     />
   )
+}
+
+type ExecutionEffect = NonNullable<Awaited<ReturnType<DaRuntime['client']['execution']>>>['effect']
+
+function effectRows(effect: ExecutionEffect) {
+  const created = effect?.state === 'mac_account_created' ? effect : null
+  const applied = effect?.state === 'applied' ? effect : null
+  const mac = created ?? applied?.mac
+  const windows = applied?.windows
+  const hello =
+    effect?.state === 'whfb_retired' ? effect.facts : windows?.kind === 'whfb' ? windows : null
+  const role = (created ?? applied)?.role
+  return [
+    ['设备实际效果', effect && effectStates[effect.state]],
+    ['设备失败原因', effect?.state === 'failed' ? effect.reason : undefined],
+    ['已创建账户 UUID', created?.generatedUid],
+    ['实际账户权限', role ? accountRoles[role] : undefined],
+    [
+      '实际账户处置',
+      effect?.state === 'unbound' || effect?.state === 'whfb_retired'
+        ? dispositions[effect.disposition]
+        : undefined,
+    ],
+    ['Secure Token', mac ? nativeStates[mac.secureToken] : undefined],
+    ['Volume Owner', mac ? nativeStates[mac.volumeOwner] : undefined],
+    ['FileVault 解锁', mac ? nativeStates[mac.filevaultUnlock] : undefined],
+    ['Windows Hello 策略', hello ? nativeStates[hello.policy] : undefined],
+    ['Windows Hello 注册', hello ? nativeStates[hello.registration] : undefined],
+    ['Windows Hello 硬件密钥', hello ? nativeStates[hello.hardwareKey] : undefined],
+    [
+      '设备恢复材料版本',
+      windows?.kind === 'rss_factor' ? (windows.recovery?.version ?? null) : undefined,
+    ],
+  ] as const
 }

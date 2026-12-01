@@ -104,7 +104,8 @@ body:has(> [data-rss-page-loading]) > :not([data-rss-page-loading]) {
 .ant-modal .ant-descriptions-item-content {
   overflow-wrap: anywhere;
 }
-.da-surface pre {
+.da-surface pre,
+.ant-modal pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
