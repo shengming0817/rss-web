@@ -67,7 +67,8 @@ export function MaterialDisclosure({
       disclosure?.device === target.device &&
       disclosure?.material === target.id &&
       disclosure?.version === target.version,
-    deadline = owns && state.expiresAt !== null ? state.expiresAt : until
+    deadline =
+      owns && state.expiresAt !== null ? Math.min(state.expiresAt, until ?? state.expiresAt) : until
   function clearOwned() {
     transfer.current?.abort()
     setSecret(null)
@@ -96,6 +97,7 @@ export function MaterialDisclosure({
         delivery.clear()
         transfer.current?.abort()
         setSecret(null)
+        setUntil(null)
         setExpired(true)
       },
       Math.max(0, Math.min(2147483647, deadline * 1000 - Date.now())),
@@ -151,14 +153,28 @@ export function MaterialDisclosure({
       if (!permitted || !delivery.isCurrent(epoch)) return
       const input = rssLogin ? (inputOverride ?? originalNow.current) : null
       if (rssLogin && !input) throw { cause: 'client', code: 'authentication_required' }
+      const proof = authorization.getSnapshot()
+      const matches =
+        input &&
+        proof.context?.purpose === 'mdm.device_access.disclose' &&
+        proof.context.operationId === input.operationId &&
+        proof.context.device === input.target.device &&
+        proof.context.material === input.target.id &&
+        proof.context.version === input.target.version
+      const proofDeadline = input ? (until ?? (matches ? proof.expiresAt : null)) : null
+      if (
+        input &&
+        ((!recover && proofDeadline === null) ||
+          (proofDeadline !== null && proofDeadline <= Date.now() / 1000))
+      )
+        throw { cause: 'client', code: 'authentication_expired' }
       if (input && !recover) {
-        const expiresAt = authorization.getSnapshot().expiresAt
         try {
           authorization.consume(context(input))
         } catch {
           throw { cause: 'client', code: 'authentication_expired' }
         }
-        setUntil(expiresAt)
+        setUntil(proofDeadline)
       }
       if (input) setSent(true)
       try {
@@ -167,6 +183,9 @@ export function MaterialDisclosure({
           : await credentials.reveal(target, controller.signal)
         if (delivery.isCurrent(epoch) && !controller.signal.aborted) {
           setSecret(value.secret)
+          const localDeadline = Date.now() / 1000 + 30
+          setUntil(proofDeadline === null ? localDeadline : Math.min(proofDeadline, localDeadline))
+          setExpired(false)
           setUnknown(false)
         } else if (input) setUnknown(true)
       } catch (error) {
@@ -323,6 +342,12 @@ export function MaterialDisclosure({
       {rssLogin && !original && (
         <details>
           <summary>{l('恢复已有披露操作', 'Recover an existing disclosure operation')}</summary>
+          <p>
+            {l(
+              '使用相同登录恢复原请求，原授权仍须由服务端确认。已知授权期限继续限制显示，否则明文最多显示 30 秒。关闭或隐藏即清除。',
+              'Recover the original operation with the same session, cookie and exact coordinates. Known proof deadlines still limit display; otherwise plaintext is shown for at most 30 seconds. Closing or hiding clears it.',
+            )}
+          </p>
           <Space wrap>
             <Input
               aria-label={l('已有披露 UUID', 'Existing disclosure UUID')}

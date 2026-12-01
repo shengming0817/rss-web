@@ -1,42 +1,86 @@
 import axios from 'axios'
+import { routes } from './generated/da/routes'
 import { decodeIdentityError } from './identity'
 import { errorResponses } from './generated/da/errors'
 import { execute } from './transport'
-import { clientError, identityWireFailure } from './wire-error'
+import { clientError, identityWireFailure, agentWireFailure } from './wire-error'
 import type { HttpTransport, NoContentRequest, RequestOptions } from './types'
 
 const configPath = '/api/v1/da-host/config.json'
-const directoryPath = '/api/v1/tenants/{tenant}/device-access/enterprise/configuration'
 
+// The pinned business carrier is open; only the product's known code/status pairs are authoritative.
+const businessStatus: Readonly<Record<string, readonly number[]>> = {
+  malformed_request: [400],
+  request_too_large: [413],
+  invalid_identity: [401],
+  permission_denied: [403],
+  operation_conflict: [409],
+  inventory_not_found: [404],
+  operation_not_found: [404],
+  action_not_supported: [400],
+  operation_unknown: [503],
+  operation_rollback_unconfirmed: [503],
+  service_unavailable: [503],
+  query_cursor_invalidated: [409],
+  query_read_conflict: [409],
+  registration_limit: [409, 429],
+  enrollment_paused: [409],
+  credential_retired: [401],
+  credential_revoked: [401],
+  certificate_expired: [401],
+  grant_expired: [403],
+  grant_revoked: [403],
+  activation_unknown: [503],
+  issuance_unknown: [503],
+}
 function decodeDaError(status: number, value: unknown, retryAfter?: unknown) {
   const identity = decodeIdentityError(status, value, retryAfter)
-  if (identity.cause === 'wire' || status === 429) return identity
-  if (!errorResponses.some((branch) => branch.status === status && branch.validate(value)))
+  if (identity.cause === 'wire') return identity
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return identity
+  const code = Reflect.get(value, 'code'),
+    issuance = Reflect.get(value, 'issuanceId')
+  if (
+    typeof code !== 'string' ||
+    !businessStatus[code]?.includes(status) ||
+    Object.keys(value).some((key) => key !== 'code' && key !== 'issuanceId') ||
+    !errorResponses.some((branch) => branch.status === status && branch.validate(value))
+  )
     return identity
-  const code = value && typeof value === 'object' && Reflect.get(value, 'code')
-  // DA can reject the same Cookie identity again while authorizing the directory read.
-  if (typeof code !== 'string' || (status === 401 && code !== 'invalid_identity')) return identity
+  if (issuance !== undefined) {
+    if (
+      typeof issuance !== 'string' ||
+      !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(issuance) ||
+      issuance === '00000000-0000-0000-0000-000000000000'
+    )
+      return identity
+    return agentWireFailure(status, code, issuance)
+  }
   return identityWireFailure(status, code)
 }
 
-/** Standalone DA's public configuration and Cookie-only generated directory reads. */
+/** Cookie-only DA management over the generated browser contract. No replay. */
 export function createDeviceAccessTransport(): HttpTransport {
   const instance = axios.create({ baseURL: '' })
   return {
     async request(options: NoContentRequest | RequestOptions<unknown>) {
       const { path, method, contract } = options
+      const host = !contract && method === 'GET' && path === configPath
       if (
-        method !== 'GET' ||
-        Object.keys(options.headers ?? {}).length ||
-        'responseType' in options ||
-        (contract
-          ? contract.method !== method ||
+        (!host &&
+          (!contract ||
+            contract.method !== method ||
             contract.path !== path ||
-            (path !== directoryPath && path !== directoryPath + '/{id}')
-          : path !== configPath)
+            !routes.some((route) => route.method === method && route.path === path))) ||
+        'responseType' in options ||
+        Object.entries(options.headers ?? {}).some(
+          ([key, value]) =>
+            !(
+              ['x-identity-request', 'x-csrf-token'].includes(key.toLowerCase()) && method !== 'GET'
+            ) && !(key.toLowerCase() === 'content-type' && value === contract?.contentType),
+        )
       )
         throw clientError()
-      return execute(instance, 30_000, options, decodeDaError)
+      return execute(instance, 30_000, options, decodeDaError, !!contract)
     },
   } as HttpTransport
 }

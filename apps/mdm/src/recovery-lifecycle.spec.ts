@@ -503,3 +503,78 @@ it('hides denied recovery metadata during retry while retaining an unknown origi
   await click('显式重提原版本撤销')
   expect(revoke.mock.calls[1]).toEqual(original)
 })
+it('expires every ordinary disclosure after thirty seconds without a purpose deadline', async () => {
+  vi.useFakeTimers()
+  const f = fixture(),
+    reveal = vi
+      .fn<RecoveryCredentials['reveal']>()
+      .mockResolvedValue({ material: material(), secret: 'short-lived-secret' })
+  await render(disclosure(f.runtime, inject<RecoveryCredentials>({ reveal })))
+  await click('披露此精确材料')
+  expect(host.textContent).toContain('short-lived-secret')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001)
+  })
+  expect(host.textContent).not.toContain('short-lived-secret')
+  expect(reveal).toHaveBeenCalledOnce()
+  await click('披露此精确材料')
+  expect(host.textContent).toContain('short-lived-secret')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001)
+  })
+  expect(host.textContent).not.toContain('short-lived-secret')
+  expect(reveal).toHaveBeenCalledTimes(2)
+})
+
+it.each([false, true])(
+  'bounds RSS Login disclosure and recovery by the original five-second proof (%s)',
+  async (recover) => {
+    vi.useFakeTimers()
+    const f = fixture({ finish: vi.fn(async () => Math.floor(Date.now() / 1000) + 5) })
+    const begin = vi
+      .fn<RecoveryCredentials['beginLoginDisclosure']>()
+      .mockResolvedValue({ id: registration, publicKey: { challenge: 'public' } })
+    const reveal = vi.fn<RecoveryCredentials['revealLogin']>()
+    if (recover) reveal.mockRejectedValueOnce({ cause: 'transport' })
+    reveal.mockResolvedValue({ material: material(true), secret: 'five-second-secret' })
+    await render(
+      disclosure(
+        f.runtime,
+        inject<RecoveryCredentials>({ beginLoginDisclosure: begin, revealLogin: reveal }),
+        true,
+      ),
+    )
+    await click('验证此精确披露用途')
+    await click('披露此精确材料')
+    if (recover) await click('显式恢复原披露')
+    expect(host.textContent).toContain('five-second-secret')
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5001)
+    })
+    expect(host.textContent).not.toContain('five-second-secret')
+  },
+)
+it('recovers an exact original UUID in a fresh panel through server authorization and keeps a local display limit', async () => {
+  vi.useFakeTimers()
+  const f = fixture(),
+    reveal = vi
+      .fn<RecoveryCredentials['revealLogin']>()
+      .mockResolvedValue({ material: material(true), secret: 'restored-with-original-cookie' })
+  await render(disclosure(f.runtime, inject<RecoveryCredentials>({ revealLogin: reveal }), true))
+  const input = host.querySelector<HTMLInputElement>('input[aria-label="已有披露 UUID"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      input,
+      operationId,
+    )
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await click('使用该 UUID 显式恢复披露')
+  expect(reveal).toHaveBeenCalledOnce()
+  expect(reveal.mock.calls[0]![0]).toEqual({ operationId, target })
+  expect(host.textContent).toContain('restored-with-original-cookie')
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001)
+  })
+  expect(host.textContent).not.toContain('restored-with-original-cookie')
+})

@@ -320,7 +320,7 @@ export default tseslint.config(
         [
           {
             regex:
-              '^@rss/(?!core(?:/|$)|auth-core$|auth-http$|device-access/(?:client|model|components)$|api/(?:identity|mdm|device-access)$)',
+              '^@rss/(?!core(?:/|$)|auth-core$|auth-http$|device-access/(?:client|model)$|api/(?:identity|mdm|device-access)$)',
             message: 'Use public DA and authentication boundaries.',
           },
         ],
@@ -359,7 +359,7 @@ export default tseslint.config(
         [
           {
             regex:
-              '^@rss/(?!core$|auth-core$|device-access/(?:client|model|components)$|api/(?:identity|mdm|mdm-query|mdm-operations|mdm-types|mdm-validators|mdm-schemas)$)',
+              '^@rss/(?!core$|auth-core$|device-access/(?:client|model)$|api/(?:identity|mdm|mdm-query|mdm-operations|mdm-types|mdm-validators|mdm-schemas|da-schemas|da-operations)$)',
             message: 'Features consume injected clients.',
           },
         ],
@@ -374,6 +374,11 @@ export default tseslint.config(
       ),
     },
   },
+  // Explicit mock-control endpoint; production never imports this composition.
+  {
+    files: ['apps/device-access/demo/DemoControls.tsx'],
+    rules: { 'no-restricted-globals': 'off' },
+  },
   {
     files: ['apps/device-access/demo/**/*.{ts,tsx}'],
     rules: {
@@ -381,7 +386,7 @@ export default tseslint.config(
         [
           {
             regex:
-              '^@rss/(?!core$|auth-core$|auth-http$|device-access/(?:client|model)$|api/(?:identity|mdm|mdm-query|mdm-filter|device-access-demo)$)',
+              '^@rss/(?!core$|auth-core$|auth-http$|device-access/(?:client|model)$|api/(?:identity|mdm|mdm-query|mdm-filter)$)',
             message: 'Demo is explicit and uses the existing executor.',
           },
         ],
@@ -390,13 +395,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['apps/device-access/**/*.spec.ts', 'packages/device-access/**/*.spec.ts'],
+    files: ['apps/device-access/**/*.spec.{ts,tsx}', 'packages/device-access/**/*.spec.{ts,tsx}'],
     rules: {
       'no-restricted-imports': boundaryRule(
         [
           {
             regex:
-              '^@rss/(?!core$|auth-core$|auth-http$|device-access/(?:client|model|components)$|api/(?:identity|mdm|testing|mdm-operations|mdm-types|mdm-validators|mdm-schemas)$)',
+              '^@rss/(?!core$|auth-core$|auth-http$|device-access/(?:client|model)$|api/(?:identity|mdm|testing|mdm-operations|mdm-types|mdm-validators|mdm-schemas|da-schemas|da-operations)$)',
             message: 'Tests use declared public boundaries.',
           },
         ],

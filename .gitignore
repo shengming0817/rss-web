@@ -21,3 +21,5 @@ coverage/
 /contracts/mdm/http-v1.json
 /contracts/mdm/.prepare-*/
 packages/api/src/generated/
+
+__pycache__/

@@ -1,5 +1,5 @@
 import { DiagnosticReference } from './DiagnosticReference'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import { Alert, Button, Card, Checkbox, Form, Input, Select, Space, Switch } from 'antd'
 import { freeze } from '@rss/mdm-inventory'
 import {
@@ -17,6 +17,52 @@ import { useOperationAuthorization } from './useOperationAuthorization'
 import { Status } from './DevicePresentation'
 import { inputFingerprint } from './useProtectedDelivery'
 import { usePendingSelection } from './SelectionGuard'
+const pendingRegistries = new WeakMap<
+  Runtime,
+  {
+    binding: string
+    entries: Map<string, EnterpriseChange>
+    version: number
+    listeners: Set<() => void>
+  }
+>()
+/** Frozen public requests survive panel closure, scoped to the current exact login. */
+export function useEnterprisePending(runtime: Runtime) {
+  const { binding } = useAdministration(runtime)
+  let registry = pendingRegistries.get(runtime)
+  if (!registry || registry.binding !== binding) {
+    registry = { binding, entries: new Map(), version: 0, listeners: new Set() }
+    pendingRegistries.set(runtime, registry)
+  }
+  const current = registry
+  useSyncExternalStore(
+    (listener) => {
+      current.listeners.add(listener)
+      return () => {
+        current.listeners.delete(listener)
+      }
+    },
+    () => current.version,
+  )
+  function update() {
+    current.version++
+    current.listeners.forEach((listener) => listener())
+  }
+  return {
+    entries: current.entries,
+    retain: (input: EnterpriseChange) => {
+      current.entries.set(enterpriseId(input.configuration), input)
+      update()
+    },
+    resolve: (input: EnterpriseChange) => {
+      const id = enterpriseId(input.configuration)
+      if (current.entries.get(id)?.operationId === input.operationId) {
+        current.entries.delete(id)
+        update()
+      }
+    },
+  }
+}
 interface Values {
   kind: 'relying_party' | 'subject'
   id: string
@@ -42,7 +88,7 @@ export function EnterpriseEditor({
 }) {
   const formName = useId()
   const l = labels(locale),
-    { deviceAccess, authorization, binding } = useAdministration(runtime),
+    { deviceAccess, authorization, binding, operationDiagnostics } = useAdministration(runtime),
     permissions = useRead(`${binding}/enterprise-write`, authorization.effective),
     canWrite =
       permissions.value?.grants.some(
@@ -55,10 +101,13 @@ export function EnterpriseEditor({
     ),
     [form] = Form.useForm<Values>(),
     kind = Form.useWatch('kind', form) ?? 'relying_party',
-    [pending, setPending] = useState<EnterpriseChange | null>(null),
+    unresolved = useEnterprisePending(runtime),
+    [pending, setPending] = useState<EnterpriseChange | null>(() =>
+      id ? (unresolved.entries.get(id) ?? null) : null,
+    ),
     [context, setContext] = useState<OperationAuthorizationContext | null>(null),
     [approved, setApproved] = useState(false),
-    [outcome, setOutcome] = useState('none'),
+    [outcome, setOutcome] = useState(() => (id && unresolved.entries.has(id) ? 'unknown' : 'none')),
     [observed, setObserved] = useState<EnterpriseDetail | null>(null),
     action = useAction(),
     proof = useOperationAuthorization(runtime, context, canWrite, () => setApproved(false))
@@ -98,6 +147,8 @@ export function EnterpriseEditor({
               },
       })
       validateInput(() => validateEnterpriseChange(input))
+      if (unresolved.entries.has(enterpriseId(input.configuration)))
+        throw { cause: 'client', code: 'original_operation_unknown' }
       if (id && enterpriseId(input.configuration) !== id)
         throw { cause: 'client', code: 'input_changed' }
       return {
@@ -123,14 +174,44 @@ export function EnterpriseEditor({
     const result = await action.run(() => {
       proof.consume()
       setOutcome('unknown')
+      unresolved.retain(pending)
       return deviceAccess.changeEnterprise(pending)
     })
     if (!proof.delivery.isCurrent(epoch)) return
+    if (result.ok || !isUnknown(result.error)) unresolved.resolve(pending)
     setOutcome(result.ok ? 'confirmed' : isUnknown(result.error) ? 'unknown' : 'rejected')
     if (result.ok) {
       setObserved(result.value)
       onChanged()
       read.reload()
+    }
+  }
+  async function recoverOriginal() {
+    if (!pending) return
+    const epoch = proof.delivery.capture()
+    const result = await action.run(async () => {
+      if (pending.configuration.kind === 'relying_party')
+        return deviceAccess.applicationOperation(pending)
+      const client = operationDiagnostics.da
+      if (!client) throw new Error('DA diagnostics unavailable')
+      const detail = await client.operation({
+        owner: 'enterprise_configuration',
+        operationId: pending.operationId,
+      })
+      const receipt = detail.originalResult
+      if (
+        receipt.availability !== 'available' ||
+        receipt.value.operationId !== pending.operationId ||
+        receipt.value.object !== pending.configuration.person.principal ||
+        receipt.value.revision !== pending.expectedRevision + 1
+      )
+        throw new Error('Original subject receipt unavailable')
+      return receipt.value
+    })
+    if (result.ok && proof.delivery.isCurrent(epoch)) {
+      unresolved.resolve(pending)
+      setOutcome('confirmed')
+      onChanged()
     }
   }
   async function refresh() {
@@ -146,6 +227,7 @@ export function EnterpriseEditor({
   async function finish() {
     const result = await action.run(proof.cancel)
     if (result.ok) {
+      if (pending && outcome === 'unknown') unresolved.retain(pending)
       setPending(null)
       setContext(null)
       setOutcome('none')
@@ -304,10 +386,7 @@ export function EnterpriseEditor({
             >
               {l('验证此企业配置用途', 'Verify enterprise configuration purpose')}
             </Button>
-            <Button
-              disabled={action.busy || (outcome === 'unknown' && !observed)}
-              onClick={() => void finish()}
-            >
+            <Button disabled={action.busy} onClick={() => void finish()}>
               {outcome === 'unknown'
                 ? l(
                     '结束当前核对（不确认原操作）',
@@ -339,6 +418,11 @@ export function EnterpriseEditor({
             {l('确认保存企业配置', 'Save confirmed enterprise configuration')}
           </Button>
         </>
+      )}
+      {outcome === 'unknown' && pending && (
+        <Button disabled={action.busy} onClick={() => void recoverOriginal()}>
+          {l('查询原企业配置回执', 'Read original application receipt')}
+        </Button>
       )}
       <Button disabled={action.busy || (!pending && !id)} onClick={() => void refresh()}>
         {l('刷新当前配置以核对', 'Read current configuration for comparison')}

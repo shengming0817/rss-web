@@ -1,36 +1,50 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
 import type { SessionOwner, AuthenticationFlows } from '@rss/auth-core'
-import type {
-  ApplicationDirectoryClient,
-  DeviceAccessClient,
-  SecurityClient,
-} from '@rss/device-access/client'
+import type { DeviceAccessClient, SecurityClient } from '@rss/device-access/client'
+export type ReceiptCoordinates =
+  | { kind: 'credential_policy'; object: string; version: string; revision: number }
+  | {
+      kind: 'credential_run'
+      object: string
+      policyVersion: string
+      bindingGeneration: number
+      action: 'verify' | 'rotate'
+    }
+  | { kind: 'grant'; object: string; expiresInSeconds: number; csr: string }
+  | { kind: 'publication'; object: string; version: string; revision: number }
+  | { kind: 'application'; object: string; revision: number }
+  | { kind: 'enterprise'; object: string; revision: number }
+  | {
+      kind: 'binding'
+      object: string
+      revision: number
+      instance?: string
+      principal?: string
+      policy?: string
+    }
 export interface WriteState {
   id: string
   state: 'idle' | 'busy' | 'unknown' | 'accepted'
   message: string
+  proofExpiresAt?: number | undefined
   proof: boolean
+  prepared?: boolean
   review: boolean
+  receipt?: ReceiptCoordinates | undefined
+  object?: string | undefined
 }
-export type DaRuntime = {
+export interface DaRuntime {
   session: SessionOwner
   flows: AuthenticationFlows
   security: SecurityClient
   tenant: string
   writes: Map<string, WriteState>
-} & (
-  | { source: 'service'; client: ApplicationDirectoryClient }
-  | { source: 'demo'; client: DeviceAccessClient }
-)
+  client: DeviceAccessClient
+}
 export const DaContext = createContext<DaRuntime | null>(null)
 export function useDa() {
   const value = useContext(DaContext)
   if (!value) throw new Error('DA composition missing')
-  return value
-}
-export function useDemoDa() {
-  const value = useDa()
-  if (value.source !== 'demo') throw new Error('DA demo composition missing')
   return value
 }
 export function identityKey(session: SessionOwner) {

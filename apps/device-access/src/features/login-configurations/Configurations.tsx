@@ -1,398 +1,512 @@
-import { useRef, useState } from 'react'
-import { Alert, Button, Input, Modal, Select, Space, Steps, Switch } from 'antd'
-import { comparison } from '@rss/api/mdm-query'
-import { computerColumns } from '@rss/device-access/client'
-import type { Configuration, ConfigurationInput, Person } from '@rss/device-access/model'
-import { identityKey, useDemoDa } from '../../context'
+import { canonicalConfiguration } from '@rss/device-access/model'
+import { useState } from 'react'
+import { Button, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Switch } from 'antd'
+import type { ConfigurationChange, Publication } from '@rss/device-access/model'
+import { useDa } from '../../context'
 import { useRead } from '../../services/read'
-import { useDirectory } from '../../services/directory'
-import { useRevisionReview } from '../../services/revision-review'
 import { useMutation } from '../../services/mutation'
-import { DirectoryControls, Json, ReadState, Unavailable, WriteStatus } from '../../ui/common'
+import { Catalog, Facts, PurposeProof, UnresolvedOperations } from '../../ui/management'
+import { ReadState, WriteStatus } from '../../ui/common'
+const columns = ['id', 'revision', 'version', 'target', 'enabled', 'managedFields', 'configuration']
 export function Configurations() {
-  const r = useDemoDa(),
-    [cursor, setCursor] = useState<string | null>(null),
-    [locator, setLocator] = useState<string | null>(null),
-    [creating, setCreating] = useState(false)
-  const available = r.client.capabilities.configuration.available
-  const reader = useRead(
-    (signal) => r.client.configurations(cursor, signal),
-    cursor ?? '',
-    available,
-  )
-  const detail = useRead(
-    (signal) => r.client.readConfiguration(locator!, signal),
-    locator ?? '',
-    !!locator && available,
-  )
-  if (!available)
-    return (
-      <>
-        <h1>登录配置</h1>
-        <Unavailable reason={r.client.capabilities.configuration.reason} />
-        <p>正式 Policy device_access 动作已存在，此编排模型的完整投影与 Scope/排除映射尚未接线。</p>
-      </>
-    )
+  const r = useDa(),
+    [id, setId] = useState<string | null>(null),
+    [creating, setCreating] = useState(false),
+    [refresh, setRefresh] = useState(0)
+  const detail = useRead((signal) => r.client.configuration(id!, signal), id ?? '', !!id)
   return (
     <>
-      <div className="da-toolbar">
-        <h1>登录配置</h1>
-        <Button
-          onClick={() => {
-            setLocator(null)
-            setCreating(true)
-          }}
-        >
-          新建登录配置
-        </Button>
-      </div>
-      <ReadState {...reader} />
+      <h1>登录配置</h1>
+      <UnresolvedOperations prefix="configuration/" />
+      <Button
+        onClick={() => {
+          setId(null)
+          setCreating(true)
+        }}
+      >
+        新建登录配置
+      </Button>
+      <Catalog
+        key={refresh}
+        columns={columns}
+        load={r.client.configurations}
+        onOpen={(row) => {
+          if (typeof row['id'] === 'string') {
+            setCreating(false)
+            setId(row['id'])
+          }
+        }}
+      />
       <ReadState {...detail} />
-      {reader.data && (
-        <table>
-          <thead>
-            <tr>
-              <th>名称</th>
-              <th>平台 / 登录</th>
-              <th>范围</th>
-              <th>状态</th>
-              <th>详情</th>
-            </tr>
-          </thead>
-          <tbody>
-            {reader.data.items.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
-                <td>
-                  {c.platform} / {c.mode}
-                </td>
-                <td>{c.scope.label}</td>
-                <td>{c.state}</td>
-                <td>
-                  <Button
-                    onClick={() => {
-                      setCreating(false)
-                      setLocator(c.id)
-                    }}
-                  >
-                    读取配置
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      <Space>
-        <Button onClick={() => setCursor(null)}>首页</Button>
-        <Button
-          disabled={!reader.data?.nextCursor}
-          onClick={() => setCursor(reader.data!.nextCursor)}
-        >
-          下一页
-        </Button>
-      </Space>
       {(creating || detail.data) && (
         <ConfigurationEditor
-          key={creating ? 'new' : detail.data!.id}
-          existing={creating ? null : detail.data!}
+          key={creating ? 'new' : id}
+          initial={creating ? null : detail.data!}
           close={() => {
             setCreating(false)
-            setLocator(null)
+            setId(null)
           }}
-          saved={() => void reader.reload()}
+          saved={() => setRefresh((x) => x + 1)}
         />
       )}
     </>
   )
 }
+interface Values {
+  id: string
+  target: 'tenant_default' | 'device'
+  device: string
+  enabled: boolean
+  loginEnabled: boolean
+  selfEnrollment: boolean
+  role: 'preserve' | 'standard' | 'administrator'
+  windows: 'disabled' | 'rss_factor' | 'whfb'
+  accounts: ('local' | 'active_directory' | 'entra')[]
+  managedFields: ('windows' | 'mac')[]
+  mac: boolean
+  authentication: 'secure_enclave' | 'password'
+  passwordProvider: string
+  login: 'local' | 'attempt' | 'require'
+  unlock: 'local' | 'attempt' | 'require'
+  filevault: 'local' | 'attempt' | 'require'
+  offlineGraceSeconds: number | null
+  registrationGraceSeconds: number | null
+  maintenanceAccounts: string[]
+}
 function ConfigurationEditor({
-  existing,
+  initial,
   close,
   saved,
 }: {
-  existing: Configuration | null
+  initial: Publication | null
   close: () => void
   saved: () => void
 }) {
-  const r = useDemoDa(),
-    [id] = useState(existing?.id ?? crypto.randomUUID()),
-    [step, setStep] = useState(0),
-    [name, setName] = useState(existing?.name ?? ''),
-    [platform, setPlatform] = useState<'windows' | 'macos'>(
-      existing?.platform === 'windows' ? 'windows' : 'macos',
-    ),
-    [role, setRole] = useState<Configuration['role']>(existing?.role ?? 'preserve'),
-    [mode, setMode] = useState(existing?.mode ?? 'platform_sso'),
-    [selfEnrollment, setSelfEnrollment] = useState(existing?.selfEnrollment ?? true),
-    [scopeId, setScopeId] = useState(existing?.scope.id ?? ''),
-    [exclusions, setExclusions] = useState<Person[]>(existing?.exclusions ?? [])
-  const scopes = useRead((signal) => r.client.scopes(signal))
-  const directory = useDirectory(
-    computerColumns,
-    100,
-    (query, signal) => r.client.computers(query, signal),
-    platform,
-    undefined,
-    { filter: comparison('platform', '==', platform) },
+  const r = useDa(),
+    [known, setKnown] = useState(initial),
+    [observed, setObserved] = useState<Publication>(),
+    [recovered, setRecovered] = useState<Publication>(),
+    [pending, setPending] = useState<ConfigurationChange | null>(null),
+    [form] = Form.useForm<Values>(),
+    [draftId] = useState(() => crypto.randomUUID()),
+    op = useMutation(`configuration/${initial?.id ?? `new/${draftId}`}`, { cas: true })
+  const target = Form.useWatch('target', form),
+    windows = Form.useWatch('windows', form),
+    mac = Form.useWatch('mac', form),
+    authentication = Form.useWatch('authentication', form)
+  const history = useRead(
+    (signal) => r.client.configurationVersions(initial!.id, null, signal),
+    initial?.id ?? '',
+    !!initial,
   )
-  const baseline = useRevisionReview(existing, (key, signal) =>
-      r.client.readConfiguration(key, signal),
-    ),
-    op = useMutation(`configuration/${existing?.id ?? 'new'}`)
-  const identity = identityKey(r.session),
-    scope = `${identity}/${id}/${name}/${platform}/${role}/${mode}/${selfEnrollment}/${scopeId}/${JSON.stringify(exclusions)}/${baseline.revision}`,
-    live = useRef(scope)
-  live.current = scope
-  const selectedScope = scopes.data?.find((s) => s.id === scopeId),
-    targets = [
-      ...new Map(
-        [
-          ...exclusions,
-          ...(directory.data?.summaries ?? []).map((c) => ({ id: c.id, label: c.name })),
-        ].map((p) => [p.id, p]),
-      ).values(),
-    ]
-  const valid = !!name.trim() && !!selectedScope && directory.projectionComplete
-  const current = () =>
-    identity !== null && identityKey(r.session) === identity && live.current === scope
-  function change() {
-    if (step === 2) setStep(1)
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null),
+    more = useRead(
+      (signal) => r.client.configurationVersions(initial!.id, historyCursor, signal),
+      `${initial?.id}/${historyCursor}`,
+      !!initial && !!historyCursor,
+    )
+  const reviewId = known?.id ?? pending?.publication.id ?? '',
+    latest = useRead((signal) => r.client.configuration(reviewId, signal), reviewId, false)
+  function draft(v: Values, operationId: string) {
+    const body = canonicalConfiguration(
+      pending
+        ? { ...pending, operationId }
+        : {
+            operationId,
+            expectedRevision: known?.revision ?? 0,
+            publication: {
+              id: v.id,
+              revision: (known?.revision ?? 0) + 1,
+              version: crypto.randomUUID(),
+              enabled: v.enabled,
+              target:
+                v.target === 'device'
+                  ? { kind: 'device' as const, device: v.device }
+                  : { kind: 'tenant_default' as const },
+              managedFields: (['mac', 'windows'] as const).filter((field) =>
+                v.managedFields.includes(field),
+              ),
+              configuration: {
+                enabled: v.loginEnabled,
+                selfEnrollment: v.selfEnrollment,
+                role: v.role === 'preserve' ? null : v.role,
+                windows:
+                  v.windows === 'rss_factor'
+                    ? { kind: 'rss_factor' as const, accounts: v.accounts }
+                    : { kind: v.windows },
+                mac: v.mac
+                  ? {
+                      authentication: v.authentication,
+                      passwordProvider: v.authentication === 'password' ? v.passwordProvider : null,
+                      login: v.login,
+                      unlock: v.unlock,
+                      filevault: v.filevault,
+                      offlineGraceSeconds: v.offlineGraceSeconds ?? null,
+                      registrationGraceSeconds: v.registrationGraceSeconds ?? null,
+                      maintenanceAccounts: v.maintenanceAccounts,
+                    }
+                  : null,
+              },
+            },
+          },
+    )
+    op.remember(
+      {
+        kind: 'publication',
+        object: body.publication.id,
+        version: body.publication.version,
+        revision: body.expectedRevision + 1,
+      },
+      `configuration/${body.publication.id}`,
+    )
+    setPending(body)
+    return body
   }
-  function input(operationId: string): ConfigurationInput {
-    return {
-      operationId,
-      id,
-      expectedRevision: baseline.revision,
-      name: name.trim(),
-      platform,
-      role,
-      mode,
-      selfEnrollment,
-      scope: selectedScope!,
-      exclusions: [...exclusions],
+  async function save(v: Values) {
+    const fields = (['mac', 'windows'] as const).filter((field) => v.managedFields.includes(field))
+    const managed = !!fields.length || !!known?.managedFields.length
+    const needsPurpose =
+      managed &&
+      (JSON.stringify(known?.managedFields) !== JSON.stringify(fields) ||
+        known?.enabled !== v.enabled)
+    if (!pending && needsPurpose) {
+      op.prepare((id) => {
+        draft(v, id)
+      })
+      return
     }
-  }
-  async function save() {
-    if (!current() || !valid || step !== 2 || baseline.busy || baseline.current) return
-    const result = await op.run((operationId, signal) => {
-      if (!current()) throw new DOMException('Scope changed', 'AbortError')
-      return r.client.configuration(input(operationId), signal)
+    const value = await op.run(async (id, signal) => {
+      const body = draft(v, id)
+      const publish = () => r.client.publish(body, signal)
+      return op.state.prepared
+        ? r.security.authorized(id, signal, publish)
+        : r.security.ordinary(signal, publish)
     })
-    if (result && current()) {
-      setStep(3)
+    if (value) {
+      setKnown(value)
+      setPending(null)
       saved()
+      await r.security.cancel().catch(() => undefined)
     }
   }
   async function query() {
-    if (!current()) return
-    const result = await op.query(
-      (operationId, signal) => r.client.operation(null, operationId, signal),
-      (value) => value.state === 'completed',
+    const expected = op.state.receipt
+    if (expected?.kind !== 'publication') return
+    const value = await op.query(
+      async (id, signal) => {
+        const value = await r.client.configurationOperation(id, signal)
+        if (
+          value.id !== expected.object ||
+          value.version !== expected.version ||
+          value.revision !== expected.revision
+        )
+          throw new Error('Wrong original publication')
+        return value
+      },
+      () => true,
     )
-    if (result && current()) {
-      setStep(3)
+    if (value) {
+      setKnown(value)
+      setPending(null)
+      setRecovered(value)
       saved()
     }
   }
+  const config = initial?.configuration,
+    m = config?.mac
   return (
-    <Modal
-      open
-      width={840}
-      title="登录配置编排"
-      onCancel={close}
-      destroyOnHidden
-      footer={
-        <Space>
-          {step > 0 && step < 3 && (
-            <Button disabled={op.locked} onClick={() => setStep((v) => v - 1)}>
-              上一步
-            </Button>
-          )}
-          {step < 2 && (
-            <Button
-              disabled={
-                op.locked ||
-                !name.trim() ||
-                (step === 1 && (!valid || directory.busy || !!directory.error))
-              }
-              onClick={() => setStep((v) => v + 1)}
-            >
-              {step === 1 ? '核对影响' : '下一步'}
-            </Button>
-          )}
-          {step === 2 && (
-            <Button
-              type="primary"
-              disabled={
-                !valid || op.locked || op.state.review || baseline.busy || !!baseline.current
-              }
-              onClick={() => void save()}
-            >
-              确认保存配置
-            </Button>
-          )}
-          <Button onClick={close}>关闭</Button>
-        </Space>
-      }
-    >
-      <Steps
-        current={step}
-        items={['登录方式', '分配范围', '核对影响', '提交结果'].map((title) => ({ title }))}
-      />
-      <ReadState {...scopes} />
-      {step === 0 && (
-        <div className="da-editor">
-          <label>
-            名称
-            <Input
-              maxLength={128}
-              value={name}
-              disabled={op.locked}
-              onChange={(e) => {
-                setName(e.target.value)
-                change()
-              }}
-            />
-          </label>
-          <label>
-            平台
-            <Select
-              value={platform}
-              disabled={op.locked}
-              options={[
-                { value: 'macos', label: 'macOS' },
-                { value: 'windows', label: 'Windows' },
-              ]}
-              onChange={(v) => {
-                setPlatform(v)
-                setMode(v === 'macos' ? 'platform_sso' : 'rss_factor')
-                setExclusions([])
-                change()
-              }}
-            />
-          </label>
-          <label>
-            登录方式
-            <Select
-              value={mode}
-              disabled={op.locked}
-              options={(platform === 'macos'
-                ? [
-                    ['platform_sso', '平台 SSO'],
-                    ['password', 'PSSO 密码模式'],
-                  ]
-                : [
-                    ['rss_factor', 'RSS 附加因子'],
-                    ['native', 'Windows 原生强认证'],
-                  ]
-              ).map(([value, label]) => ({ value: value!, label: label! }))}
-              onChange={(v) => {
-                setMode(v)
-                change()
-              }}
-            />
-          </label>
-          <label>
-            本地权限
-            <Select
-              value={role}
-              disabled={op.locked}
-              options={[
-                { value: 'preserve', label: '保持已有权限' },
-                { value: 'standard', label: '普通用户' },
-                { value: 'administrator', label: '管理员' },
-              ]}
-              onChange={(v) => {
-                setRole(v)
-                change()
-              }}
-            />
-          </label>
-          <label>
-            允许首次开通
-            <Switch
-              checked={selfEnrollment}
-              disabled={op.locked}
-              onChange={(v) => {
-                setSelfEnrollment(v)
-                change()
-              }}
-            />
-          </label>
-        </div>
-      )}
-      {step === 1 && (
-        <div className="da-editor">
-          <label>
-            分配范围
-            <Select
-              value={scopeId}
-              options={scopes.data?.map((s) => ({ value: s.id, label: s.label })) ?? []}
-              disabled={op.locked}
-              onChange={(v) => {
-                setScopeId(v)
-                change()
-              }}
-            />
-          </label>
-          <label>
-            排除计算机
-            <Select
-              mode="multiple"
-              value={exclusions.map((e) => e.id)}
-              options={targets.map((t) => ({ value: t.id, label: t.label }))}
-              disabled={op.locked}
-              onChange={(values) => {
-                setExclusions(targets.filter((t) => values.includes(t.id)))
-                change()
-              }}
-            />
-          </label>
-          <DirectoryControls directory={directory} disabled={op.locked} />
-          <ReadState {...directory} />
-          <p>候选设备来自当前查询页；已选择的排除项跨页保留。</p>
-        </div>
-      )}
-      {step === 2 && (
-        <>
-          <h3>核对影响</h3>
-          <Json
-            value={{ name, platform, mode, role, selfEnrollment, scope: selectedScope, exclusions }}
+    <Modal open title="登录配置" footer={null} onCancel={close} destroyOnHidden width={800}>
+      <Form
+        form={form}
+        layout="vertical"
+        onFinish={(v) => void save(v)}
+        initialValues={{
+          id: initial?.id ?? crypto.randomUUID(),
+          target: initial?.target.kind ?? 'tenant_default',
+          device: initial?.target.kind === 'device' ? initial.target.device : '',
+          enabled: initial?.enabled ?? false,
+          loginEnabled: config?.enabled ?? false,
+          selfEnrollment: config?.selfEnrollment ?? false,
+          role: config?.role ?? 'preserve',
+          windows: config?.windows.kind ?? 'disabled',
+          accounts: config?.windows.kind === 'rss_factor' ? config.windows.accounts : [],
+          managedFields: initial?.managedFields ?? [],
+          mac: !!m,
+          authentication: m?.authentication ?? 'secure_enclave',
+          passwordProvider: m?.passwordProvider ?? '',
+          login: m?.login ?? 'local',
+          unlock: m?.unlock ?? 'local',
+          filevault: m?.filevault ?? 'local',
+          offlineGraceSeconds: m?.offlineGraceSeconds ?? null,
+          registrationGraceSeconds: m?.registrationGraceSeconds ?? null,
+          maintenanceAccounts: m?.maintenanceAccounts ?? [],
+        }}
+        disabled={op.locked || !!pending || !!recovered}
+      >
+        <Form.Item name="id" label="配置 ID" rules={[{ required: true }]}>
+          <Input disabled={!!known || !!pending || op.locked} />
+        </Form.Item>
+        <Form.Item name="target" label="分配目标">
+          <Select
+            disabled={!!known || !!pending || op.locked || !!recovered}
+            options={[
+              { value: 'tenant_default', label: '租户默认' },
+              { value: 'device', label: '指定 DA 设备' },
+            ]}
           />
-          <Alert type="info" title="保存的是配置意图；范围、服务端受理与设备实际应用分别观察。" />
-        </>
-      )}
-      {step === 3 && (
-        <>
-          <h3>配置请求已提交</h3>
-          <p>请求受理不证明设备效果，请显式读取当前状态。</p>
-        </>
-      )}
-      {existing && (
-        <>
-          <Button disabled={op.locked} onClick={() => void baseline.refresh()}>
-            读取当前已保存版本（保留草稿）
-          </Button>
-          {baseline.error && <Alert type="error" title={baseline.error} />}
-          {baseline.current && (
-            <>
-              <Json value={baseline.current} />
-              <Button
-                onClick={() => {
-                  if (baseline.accept()) {
-                    op.acceptRevision()
-                    setStep(1)
-                  }
-                }}
+        </Form.Item>
+        {target === 'device' && (
+          <Form.Item name="device" label="DA 设备 UUID" rules={[{ required: true }]}>
+            <Input disabled={!!known || !!pending || op.locked || !!recovered} />
+          </Form.Item>
+        )}
+        <Form.Item
+          name="enabled"
+          label="启用此分配（禁用设备覆盖会排除此设备）"
+          valuePropName="checked"
+        >
+          <Switch />
+        </Form.Item>
+        <Form.Item name="loginEnabled" label="启用 RSS 登录集成" valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        <Form.Item name="selfEnrollment" label="允许本机首次关联" valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        <Form.Item name="role" label="账户权限">
+          <Select
+            options={['preserve', 'standard', 'administrator'].map((value) => ({
+              value,
+              label: value,
+            }))}
+          />
+        </Form.Item>
+        <Form.Item name="windows" label="Windows 登录方式">
+          <Select
+            options={['disabled', 'rss_factor', 'whfb'].map((value) => ({ value, label: value }))}
+          />
+        </Form.Item>
+        {windows === 'rss_factor' && (
+          <Form.Item name="accounts" label="允许的 Windows 账户来源">
+            <Checkbox.Group options={['local', 'active_directory', 'entra']} />
+          </Form.Item>
+        )}
+        <Form.Item name="managedFields" label="授权强制管理的配置组">
+          <Checkbox.Group options={['mac', 'windows']} />
+        </Form.Item>
+        <Form.Item name="mac" label="配置 macOS Platform SSO" valuePropName="checked">
+          <Switch />
+        </Form.Item>
+        {mac && (
+          <>
+            <Form.Item name="authentication" label="macOS 认证方式">
+              <Select
+                options={['secure_enclave', 'password'].map((value) => ({ value, label: value }))}
+              />
+            </Form.Item>
+            {authentication === 'password' && (
+              <Form.Item
+                name="passwordProvider"
+                label="密码 Provider UUID"
+                rules={[{ required: true }]}
               >
-                已核对，基于当前版本继续编辑
-              </Button>
-            </>
+                <Input />
+              </Form.Item>
+            )}
+            {(['login', 'unlock', 'filevault'] as const).map((name) => (
+              <Form.Item key={name} name={name} label={name}>
+                <Select
+                  options={['local', 'attempt', 'require'].map((value) => ({
+                    value,
+                    label: value,
+                  }))}
+                />
+              </Form.Item>
+            ))}
+            <Form.Item name="offlineGraceSeconds" label="离线宽限（秒，留空表示未设置）">
+              <InputNumber min={0} />
+            </Form.Item>
+            <Form.Item name="registrationGraceSeconds" label="未注册宽限（秒，留空表示未设置）">
+              <InputNumber min={0} />
+            </Form.Item>
+            <Form.Item name="maintenanceAccounts" label="维护账户短名称">
+              <Select mode="tags" />
+            </Form.Item>
+          </>
+        )}
+      </Form>
+      <Space>
+        <Button
+          type="primary"
+          disabled={op.locked || op.state.review || !!recovered}
+          onClick={() => {
+            if (pending) void save(form.getFieldsValue())
+            else form.submit()
+          }}
+        >
+          明确发布
+        </Button>
+        {pending &&
+          op.state.state === 'idle' &&
+          (op.state.prepared || !op.state.proof) &&
+          !op.state.review && (
+            <Button
+              onClick={() => {
+                setPending(null)
+                op.discard()
+              }}
+            >
+              结束本次草稿
+            </Button>
           )}
+        <Button
+          disabled={op.locked || !reviewId}
+          onClick={() =>
+            void latest.reload().then((value) => {
+              if (value) setObserved(value)
+            })
+          }
+        >
+          读取最新版本以核对
+        </Button>
+        {observed && (
+          <Button
+            onClick={() => {
+              setKnown(observed)
+              form.setFieldsValue({
+                target: observed.target.kind,
+                device: observed.target.kind === 'device' ? observed.target.device : '',
+              })
+              latest.reset()
+              setObserved(undefined)
+              setPending(null)
+              op.acceptRevision()
+            }}
+          >
+            采用已核对版本，保留草稿
+          </Button>
+        )}
+      </Space>
+      <ReadState {...latest} />
+      <PurposeProof
+        mutation={op}
+        begin={(signal) =>
+          r.client.configurationChallenge({ ...pending!, operationId: op.state.id }, signal)
+        }
+      />
+      <WriteStatus state={op.state} query={() => void query()} />
+      {recovered && (
+        <>
+          <Facts value={recovered} />
+          <Button onClick={close}>原操作已确认，返回目录</Button>
         </>
       )}
-      <WriteStatus state={op.state} query={query} />
+      {observed && <Facts value={observed} />}
+      <p>当前修订 {known?.revision ?? 0}；发布受理不证明设备已应用。</p>
+      <details>
+        <summary>不可变历史版本</summary>
+        <ReadState {...history} />
+        <ReadState {...more} />
+        <Facts value={(more.data ?? history.data)?.items} />
+        <Button
+          disabled={!(more.data ?? history.data)?.nextCursor}
+          onClick={() => setHistoryCursor((more.data ?? history.data)?.nextCursor ?? null)}
+        >
+          下一页历史
+        </Button>
+      </details>
+      {known && <ConfigurationExport key={known.version} publication={known} />}
     </Modal>
+  )
+}
+function ConfigurationExport({ publication }: { publication: Publication }) {
+  const r = useDa(),
+    [lifetime, setLifetime] = useState(3600),
+    [delivery, setDelivery] = useState<'da' | 'managed_mandatory'>('da'),
+    [value, setValue] = useState<unknown>(),
+    [macosVersion, setMacosVersion] = useState(''),
+    [profileUrl, setProfileUrl] = useState(''),
+    op = useMutation(`configuration-export/${publication.id}/${publication.version}`)
+  const templateOptions = publication.configuration.mac
+    ? { macosVersion, ...(profileUrl ? { profileUrl } : {}) }
+    : {}
+  const templates = useRead(
+    (signal) => r.client.templates(op.state.id, templateOptions, signal),
+    `${op.state.id}/${macosVersion}/${profileUrl}`,
+    false,
+  )
+  return (
+    <section>
+      <h2>导出签名配置</h2>
+      <InputNumber
+        aria-label="签名配置有效秒数"
+        min={1}
+        value={lifetime}
+        onChange={(v) => setLifetime(v ?? 3600)}
+      />
+      <Select
+        aria-label="投递用途"
+        value={delivery}
+        options={['da', 'managed_mandatory'].map((value) => ({ value, label: value }))}
+        onChange={setDelivery}
+      />
+      <Button
+        disabled={op.locked}
+        onClick={() =>
+          void op
+            .run((operationId, signal) =>
+              r.client.exportConfiguration(
+                {
+                  operationId,
+                  policy: publication.id,
+                  version: publication.version,
+                  delivery,
+                  lifetimeSeconds: lifetime,
+                },
+                signal,
+              ),
+            )
+            .then(setValue)
+        }
+      >
+        明确生成签名配置
+      </Button>
+      <WriteStatus
+        state={op.state}
+        query={() =>
+          op
+            .query(
+              (id, signal) => r.client.exportOperation(id, signal),
+              () => true,
+            )
+            .then(setValue)
+        }
+      />
+      <Facts value={value} />
+      {publication.configuration.mac && (
+        <>
+          <Input
+            aria-label="目标 macOS 版本"
+            value={macosVersion}
+            onChange={(event) => setMacosVersion(event.target.value)}
+          />
+          <Input
+            aria-label="原生配置分发 URL（可选）"
+            value={profileUrl}
+            onChange={(event) => setProfileUrl(event.target.value)}
+          />
+        </>
+      )}
+      <Button
+        disabled={
+          !value || op.state.state !== 'idle' || (!!publication.configuration.mac && !macosVersion)
+        }
+        onClick={() => void templates.reload()}
+      >
+        读取原导出的原生模板
+      </Button>
+      <ReadState {...templates} />
+      <Facts value={templates.data} />
+    </section>
   )
 }

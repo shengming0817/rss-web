@@ -1,15 +1,12 @@
 /** MOCK_SOURCE: explicit loopback demo only. */
 import { useContext, useState } from 'react'
 import { Select } from 'antd'
-import { bindSession } from '@rss/auth-http'
-import { createDeviceAccessDemoTransport } from '@rss/api/device-access-demo'
-import { DaContext, useDa } from '../src/context'
+import { DaContext } from '../src/context'
 const options = [
   ['normal', '正常'],
   ['readonly', '只读'],
   ['forbidden', '无权限'],
   ['empty', '空目录'],
-  ['offline', '离线'],
   ['conflict', '版本冲突'],
   ['unknown', '响应未知'],
   ['unavailable', '服务故障'],
@@ -27,8 +24,7 @@ export default function DemoControls() {
   )
 }
 export function AuthenticatedDemoControls() {
-  const r = useDa(),
-    [value, setValue] = useState('normal'),
+  const [value, setValue] = useState('normal'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   async function change(next: string) {
@@ -36,13 +32,12 @@ export function AuthenticatedDemoControls() {
     setBusy(true)
     setError('')
     try {
-      await bindSession(createDeviceAccessDemoTransport(), r.session).request({
+      const response = await fetch('/api/__demo/scenario', {
         method: 'POST',
-        path: '/api/da-demo/scenario',
-        body: { scenario: next },
-        successStatus: 200,
-        decode: () => undefined,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scenario: next }),
       })
+      if (!response.ok) throw new Error('Scenario unavailable')
       setValue(next)
     } catch {
       setError('场景未切换')

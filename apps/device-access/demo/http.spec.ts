@@ -5,14 +5,8 @@ import { once } from 'node:events'
 import { request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { demoPlugin } from './plugin'
-import {
-  computerDirectory,
-  bindingDirectory,
-  materialDirectory,
-  applicationDirectory,
-} from '@rss/device-access/client'
-import { TENANT } from './state'
-it('uses an actual bounded loopback HTTP session and refuses cross-origin requests', async () => {
+import { TENANT } from './constants'
+it('serves the real DA paths through loopback HTTP with Cookie, CSRF and origin checks', async () => {
   const server = await createServer({
     configFile: false,
     appType: 'custom',
@@ -21,12 +15,11 @@ it('uses an actual bounded loopback HTTP session and refuses cross-origin reques
     server: { hmr: false },
   })
   try {
-    // Vite's listen() falls back to its default port for 0.
-    const httpServer = server.httpServer!
-    const listening = once(httpServer, 'listening')
-    httpServer.listen(0, '127.0.0.1')
+    const http = server.httpServer!,
+      listening = once(http, 'listening')
+    http.listen(0, '127.0.0.1')
     await listening
-    const port = (httpServer.address() as AddressInfo).port
+    const port = (http.address() as AddressInfo).port
     const call = (
       path: string,
       method = 'GET',
@@ -62,7 +55,8 @@ it('uses an actual bounded loopback HTTP session and refuses cross-origin reques
           req.end(body === undefined ? undefined : JSON.stringify(body))
         },
       )
-    expect((await call('/api/da-demo/computers')).status).toBe(401)
+    const directory = '/api/v1/tenants/' + TENANT + '/da/admin/configurations'
+    expect((await call(directory)).status).toBe(401)
     const login = await call(
       '/api/v1/identity/tenants/' + TENANT + '/login',
       'POST',
@@ -70,55 +64,38 @@ it('uses an actual bounded loopback HTTP session and refuses cross-origin reques
       { 'X-Identity-Request': '1' },
     )
     expect(login.status).toBe(200)
-    const cookie = (login.headers['set-cookie'] as string[])[0]!.split(';')[0]!,
-      csrf = (login.body as { csrfToken: string }).csrfToken
-    const computers = await call('/api/da-demo/computers', 'GET', undefined, { Cookie: cookie })
-    const rows = computerDirectory(computers.body, {}).summaries!
-    expect(rows).toHaveLength(6)
-    for (const computer of rows) {
-      const bindings = await call(
-        `/api/da-demo/computers/${computer.id}/bindings`,
-        'GET',
-        undefined,
-        { Cookie: cookie },
-      )
-      expect.soft(() => bindingDirectory(bindings.body, computer.id, {})).not.toThrow()
-      const materials = await call(
-        `/api/da-demo/computers/${computer.id}/materials`,
-        'GET',
-        undefined,
-        { Cookie: cookie },
-      )
-      expect.soft(() => materialDirectory(materials.body, computer.id, {})).not.toThrow()
-    }
-    const applications = await call('/api/da-demo/applications', 'GET', undefined, {
-      Cookie: cookie,
+    const Cookie = (login.headers['set-cookie'] as string[])[0]!.split(';')[0]!,
+      headers = {
+        Cookie,
+        'X-Identity-Request': '1',
+        'X-CSRF-Token': (login.body as { csrfToken: string }).csrfToken,
+      }
+    expect((await call(directory, 'GET', undefined, { Cookie })).body).toMatchObject({
+      items: expect.any(Array),
+      nextCursor: null,
     })
-    expect(() => applicationDirectory(applications.body, {})).not.toThrow()
     expect(
       (
         await call(
-          '/api/da-demo/scenario',
+          '/api/v1/tenants/' + TENANT + '/device-access/configurations',
           'POST',
-          { scenario: 'normal' },
-          {
-            Cookie: cookie,
-            Origin: 'http://evil.test',
-            'X-CSRF-Token': csrf,
-            'X-Identity-Request': '1',
-          },
+          {},
+          { Cookie },
         )
       ).status,
     ).toBe(403)
     expect(
       (
         await call(
-          '/api/da-demo/scenario',
+          '/api/__demo/scenario',
           'POST',
           { scenario: 'normal' },
-          { Cookie: cookie, 'X-CSRF-Token': csrf, 'X-Identity-Request': '1' },
+          { ...headers, Origin: 'http://evil.test' },
         )
       ).status,
+    ).toBe(403)
+    expect(
+      (await call('/api/__demo/scenario', 'POST', { scenario: 'normal' }, headers)).status,
     ).toBe(200)
   } finally {
     await server.close()

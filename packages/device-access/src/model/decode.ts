@@ -25,10 +25,6 @@ export function count(v: unknown): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw new Error('Invalid count')
   return v
 }
-export function bool(v: unknown): boolean {
-  if (typeof v !== 'boolean') throw new Error('Invalid boolean')
-  return v
-}
 export function uuid(v: unknown): string {
   const s = text(v, 36)
   if (
@@ -36,40 +32,13 @@ export function uuid(v: unknown): string {
     /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(s)
   )
     throw new Error('Invalid UUID')
-  return s
-}
-export function choice<T extends string>(v: unknown, values: readonly T[]): T {
-  if (typeof v !== 'string' || !values.includes(v as T)) throw new Error('Invalid enum')
-  return v as T
-}
-export function nullable<V, T>(v: V, decode: (v: Exclude<V, null>) => T): T | null
-export function nullable<T>(v: unknown, decode: (v: never) => T): T | null {
-  return v === null ? null : decode(v as never)
+  return s.toLowerCase()
 }
 export function list<V, T>(v: readonly V[], decode: (v: V) => T, max?: number): T[]
 export function list<T>(v: unknown, decode: (v: unknown) => T, max?: number): T[]
 export function list<T>(v: unknown, decode: (v: never) => T, max = 1000): T[] {
   if (!Array.isArray(v) || v.length > max) throw new Error('Invalid list')
   return v.map((x) => decode(x as never))
-}
-export function page<V, T>(
-  value: { items: readonly V[]; nextCursor: string | null },
-  decode: (v: V) => T,
-): { items: T[]; nextCursor: string | null }
-export function page<T>(
-  value: unknown,
-  decode: (v: unknown) => T,
-): { items: T[]; nextCursor: string | null }
-export function page<T>(value: unknown, decode: (v: never) => T) {
-  const v = closed(value, ['items', 'nextCursor'])
-  return {
-    items: list(v['items'], (item) => decode(item as never)),
-    nextCursor: nullable(v['nextCursor'], (v) => text(v, 4096)),
-  }
-}
-export function unique<T>(values: T[], key: (v: T) => string) {
-  if (new Set(values.map(key)).size !== values.length) throw new Error('Duplicate identity')
-  return values
 }
 export function same(actual: unknown, expected: unknown) {
   if (actual !== expected) throw new Error('Mismatched context')

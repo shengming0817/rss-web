@@ -1,97 +1,6 @@
-/** MOCK_SOURCE: current management metadata supplied only by the explicit scenario server. */
+/** MOCK_SOURCE: query evaluation for loopback fixtures only. */
 import { createHash } from 'node:crypto'
 import { parseFilter, type Filter } from '@rss/api/mdm-filter'
-import type { Application, Binding, Computer, Material } from '@rss/device-access/model'
-const fixtureId = '44444444-4444-4444-8444-444444444444'
-export const computerRecord = (v: Computer) => ({
-  reference: { kind: 'endpoint', id: v.id },
-  association: null,
-  endpoints: [
-    {
-      id: v.id,
-      status: v.status,
-      registeredAt: null,
-      enrollment: null,
-      channel: 'agent',
-      source: 'agent.builtin',
-      lastCommunicationReceivedAt: v.lastObservedAt,
-      assetState: 'active',
-      platform: {
-        state: v.platform === 'unknown' ? 'unknown' : 'known',
-        values: v.platform === 'unknown' ? [] : [v.platform],
-      },
-      displayName: {
-        field: 'device.name',
-        sources: [],
-        state: { kind: 'known', value: { kind: 'string', value: v.name } },
-      },
-    },
-  ],
-})
-export const applicationRecord = (v: Application) => ({
-  id: 'rp:' + v.id,
-  kind: 'relying_party',
-  value: { ...v, targetFingerprint: 'demo-fixture' },
-})
-export function bindingRecord(v: Binding, c: Computer) {
-  const account =
-    c.platform === 'windows'
-      ? { platform: 'windows', sid: v.account, authority: { kind: 'local' } }
-      : { platform: 'macos', generatedUid: v.account }
-  return {
-    id: v.id,
-    revision: v.revision,
-    serverState: v.serverState,
-    principal: v.principal,
-    policy: fixtureId,
-    bindingGeneration: v.bindingGeneration,
-    operationId: fixtureId,
-    device: v.device,
-    instance: v.instance,
-    factorGeneration: v.factorGeneration,
-    accountDisposition: 'keep',
-    account,
-    accountIntent: { kind: 'existing', account },
-    createdByRss: false,
-    policyVersion: fixtureId,
-    desired: {
-      enabled: true,
-      selfEnrollment: true,
-      role: null,
-      windows: { kind: 'rss_factor', accounts: ['local'] },
-      mac:
-        c.platform === 'macos'
-          ? {
-              authentication: 'secure_enclave',
-              passwordProvider: null,
-              login: 'local',
-              unlock: 'local',
-              filevault: 'local',
-              offlineGraceSeconds: null,
-              registrationGraceSeconds: null,
-              maintenanceAccounts: [],
-            }
-          : null,
-    },
-    receivedRevision: v.receivedRevision,
-    appliedRevision: v.appliedRevision,
-    effect: null,
-  }
-}
-export const materialRecord = (v: Material) => ({
-  id: v.id,
-  version: v.version,
-  current: v.current,
-  validity: v.validity,
-  escrowed: v.escrowed,
-  operation: fixtureId,
-  createdAt: 1,
-  invalidatedAt: null,
-  binding: {
-    device: v.device,
-    subject: v.subject,
-  },
-})
 export function directoryPage(
   items: Record<string, unknown>[],
   query: URLSearchParams,
@@ -114,18 +23,12 @@ export function directoryPage(
   )
     throw new Error('Invalid fields')
   function value(row: Record<string, unknown>, key: string): unknown {
-    if (key in row) return row[key]
-    if (key === 'reference.kind' || key === 'reference.id')
-      return (row['reference'] as Record<string, unknown> | undefined)?.[key.slice(10)]
-    const app = row['value'] as Record<string, unknown> | undefined
-    if (app && key in app) return app[key]
-    const endpoints = row['endpoints'] as Record<string, unknown>[] | undefined
-    if (endpoints?.length) {
-      if (key === 'platform') return (endpoints[0]?.['platform'] as { values: string[] }).values[0]
-      if (key === 'status') return endpoints[0]?.['status']
-      if (key === 'search') return JSON.stringify(endpoints)
-    }
-    throw new Error('Unsupported fixture filter field')
+    return key
+      .split('.')
+      .reduce<unknown>(
+        (v, part) => (v && typeof v === 'object' ? Reflect.get(v, part) : undefined),
+        row,
+      )
   }
   function matches(row: Record<string, unknown>, node: Filter): boolean {
     if (node.kind === 'and') return node.children.every((n) => matches(row, n))
@@ -159,9 +62,7 @@ export function directoryPage(
   }
   const filter = query.get('filter')
   const rows = filter ? items.filter((v) => matches(v, parseFilter(filter))) : [...items]
-  const identityFields = available.includes('reference')
-    ? ['reference.kind', 'reference.id']
-    : ['id']
+  const identityFields = ['id']
   const sort = query.get('sort')?.split(',') ?? identityFields
   rows.sort((a, b) => {
     for (const term of [...sort, ...identityFields]) {

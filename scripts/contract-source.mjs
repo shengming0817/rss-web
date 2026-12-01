@@ -61,29 +61,61 @@ export async function contractSource(root = new URL('../', import.meta.url)) {
   return { source, document }
 }
 
-const daDirectory = '/api/v1/tenants/{tenant}/device-access/enterprise/configuration'
-
+// Product consumers select exact mounted operations; Identity keeps its own protocol.
+const daManagementOperations = new Set([
+  'browser:GET:/api/v1/tenants/{tenant}/apple/platform-sso/configuration',
+  'browser:GET:/api/v1/tenants/{tenant}/apple/platform-sso/status',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/configuration-operations/{id}',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/configurations',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/configurations/{id}',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/configurations/{id}/versions',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/devices/{device}/configuration',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/devices/{device}/inventory',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/devices/{device}/reports',
+  'browser:GET:/api/v1/tenants/{tenant}/da/admin/devices/{device}/status',
+  'browser:GET:/api/v1/tenants/{tenant}/da/configuration-operations/{operation}',
+  'browser:GET:/api/v1/tenants/{tenant}/da/configuration-operations/{operation}/templates',
+  'browser:GET:/api/v1/tenants/{tenant}/device-access/enterprise/configuration',
+  'browser:GET:/api/v1/tenants/{tenant}/device-access/enterprise/configuration/operations/{operationId}',
+  'browser:GET:/api/v1/tenants/{tenant}/device-access/enterprise/configuration/{id}',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/bindings/{id}',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/credential-operations/{id}',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/credential-policies/{version}',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/materials',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/operations/{id}',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/operations/{id}/execution',
+  'browser:GET:/api/v1/tenants/{tenant}/devices/{device}/device-access/operations/{id}/offboarding',
+  'browser:POST:/api/v1/tenants/{tenant}/da/configurations',
+  'browser:POST:/api/v1/tenants/{tenant}/da/devices/{device}/registration/revoke',
+  'browser:POST:/api/v1/tenants/{tenant}/da/devices/{id}/registration/recovery-grants',
+  'browser:POST:/api/v1/tenants/{tenant}/da/grants',
+  'browser:POST:/api/v1/tenants/{tenant}/device-access/configurations',
+  'browser:POST:/api/v1/tenants/{tenant}/device-access/configurations/step-up',
+  'browser:POST:/api/v1/tenants/{tenant}/device-access/enterprise/configuration',
+  'browser:POST:/api/v1/tenants/{tenant}/device-access/enterprise/configuration/step-up',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/bindings/{id}/step-up',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/credential-operations',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/credential-policies',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/materials/{id}/versions/{version}/secret',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/materials/{id}/versions/{version}/step-up',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/operations/{id}/offboarding/identity',
+  'browser:POST:/api/v1/tenants/{tenant}/devices/{device}/device-access/operations/{id}/offboarding/idp',
+  'browser:PUT:/api/v1/tenants/{tenant}/devices/{device}/device-access/bindings/{id}',
+])
 export function projectDaContract(document) {
   const { formatVersion, schemaDialect } = document
-  const endpoints = [daDirectory, daDirectory + '/{id}'].map((path) => {
-    const matches = document.endpoints.filter(
-      (endpoint) =>
-        endpoint.listener === 'browser' && endpoint.method === 'GET' && endpoint.path === path,
-    )
-    const endpoint = matches[0]
-    if (
-      matches.length !== 1 ||
-      !isDeepStrictEqual(endpoint.conditions, ['device_access']) ||
-      !isDeepStrictEqual(
-        endpoint.authentication?.alternatives?.map(({ kind }) => kind),
-        ['cookie'],
-      )
-    )
-      throw new Error('Missing fixed DA browser directory operation: ' + path)
-    return endpoint
-  })
   if (formatVersion !== 1 || schemaDialect !== 'https://json-schema.org/draft/2020-12/schema')
     throw new Error('Unsupported DA HTTP contract format')
+  const endpoints = document.endpoints.filter(
+    (endpoint) =>
+      endpoint.listener === 'browser' &&
+      daManagementOperations.has(endpoint.operationId) &&
+      endpoint.authentication?.alternatives?.some(({ kind }) => kind === 'cookie'),
+  )
+  if (endpoints.length !== daManagementOperations.size)
+    throw new Error('Missing or duplicate DA management operation')
+  if (!endpoints.length) throw new Error('Missing DA management operations')
   const ids = new Set(
     [...JSON.stringify(endpoints).matchAll(/"schemaId":"(sha256-[a-f0-9]{64})"/g)].map(
       (match) => match[1],

@@ -18,6 +18,7 @@ export interface Binding {
   readonly policyVersion: string
   readonly receivedRevision: number | null
   readonly appliedRevision: number | null
+  readonly effectDetails?: Readonly<Record<string, unknown>> | null
   readonly effect: 'applied' | 'whfb_retired' | 'unbound' | 'unknown' | 'failed' | null
 }
 export interface EnterpriseRecord {
@@ -28,6 +29,12 @@ export interface EnterpriseRecord {
   readonly reference: string
 }
 export interface DeviceAccessPort {
+  applicationOperation(input: EnterpriseChange, signal?: AbortSignal): Promise<ApplicationReceipt>
+  platformStatus(
+    device: string,
+    bindingId?: string,
+    signal?: AbortSignal,
+  ): Promise<PlatformSsoStatus>
   beginBinding(
     device: string,
     id: string,
@@ -52,6 +59,10 @@ function device(value: string) {
 }
 export function createDeviceAccess(port: DeviceAccessPort) {
   return Object.freeze({
+    applicationOperation: (input: EnterpriseChange, signal?: AbortSignal) =>
+      port.applicationOperation(freeze(input), signal),
+    platformStatus: (target: string, bindingId?: string, signal?: AbortSignal) =>
+      port.platformStatus(device(target), bindingId ? uuid(bindingId) : undefined, signal),
     beginBinding: (target: string, id: string, input: BindingChange, signal: AbortSignal) => {
       validateBindingChange(input)
       return port.beginBinding(device(target), uuid(id), freeze(input), signal)
@@ -231,4 +242,22 @@ export function validateEnterpriseChange(value: EnterpriseChange) {
     uuid(config.person.principal)
     if (!config.subject || !config.username) throw new Error('Enterprise subject required')
   }
+}
+
+export interface ApplicationReceipt {
+  operationId: string
+  applicationId: string
+  revision: number
+  enabled: boolean
+}
+export interface PlatformSsoStatus {
+  device: string
+  binding: string | null
+  bindingGeneration: number | null
+  deployment: 'unobserved' | 'untrusted' | 'conflict' | 'expired' | 'revoked' | 'trusted'
+  deviceRegistration: 'unobserved' | 'historical' | 'revoked' | 'current'
+  userRegistration: 'unobserved' | 'historical' | 'revoked' | 'current'
+  login: 'unknown' | 'incomplete' | 'recovering' | 'ready'
+  passwordExchange: string | null
+  evidence: ReadonlyArray<Readonly<Record<string, unknown>>>
 }

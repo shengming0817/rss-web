@@ -129,8 +129,8 @@ GitHub Actions 使用受保护的 `rss-mdm-contract` 环境。先为环境设置
 
 设备、执行、注册、DA 和恢复凭据的实时读取在首页、详情和统计遇到 `409/query_read_conflict` 时最多读取三次，共享 30 秒预算，间隔为 150/300 毫秒。离开页面、切换查询或会话会取消旧读取；401/403、503、网络失败及写请求不会自动重放。续页冲突显式重读当前页，分页上下文失效时保留筛选、排序、列和页大小重新开始。资产固定结果不会拼接不同版本；原结果不可用时，从原查询显式发起新任务。
 
-`/device-access` 使用正式 DA 注册的设备标识，管理账户绑定、因子重置、解绑、原操作快照及用途绑定材料披露，并读取现有 Platform SSO 配置。DA 与 MDM/Agent 标识不自动互换。企业应用/账户映射保存后可显式刷新核对当前值；未知提交不会自动重放，当前值一致不证明原操作完成。新增 PSSO 注册/恢复状态与全局原操作排障分别留在 #3134/#3135，不展示为已交付。
+`/device-access` 使用正式 DA 注册的设备标识，管理账户绑定、因子重置、解绑、原操作快照及用途绑定材料披露，并读取现有 Platform SSO 配置。DA 与 MDM/Agent 标识不自动互换。企业应用/账户映射保存后可显式刷新核对当前值；未知提交不会自动重放，当前值一致不证明原操作完成。PSSO 配置与管理状态分别读取，选择精确绑定后显示用户注册和登录资格；企业 RP 可查询原配置回执。
 
 执行与接入的真实 HTTPS Chromium 入口为 `MDM_REACT_EXECUTION_BACKEND=/absolute/rss-mdm pnpm test:mdm:react-execution-access-browser`，复用现有隔离 PG、Identity、HTTPS、构建租约与独立清理。既有合法 DA 注册/配置前态仅用于业务验证，不证明注册协议、账户/因子本地应用或 Windows/macOS 真机效果。固定后端候选 `f70d2fc7cf5c885504f10cdafa0c7d8ff7b1f1bb` 已通过嵌入 DA 用途绑定/因子重置、企业配置保存及当前值读取、PSSO 配置读取和跨标签会话结束成功路径。正式终端目录、续页以及 MDM/Agent 详情另由设备旅程与后端真实角色 T2 覆盖；业务入口成功不代表全产品 readiness 或真机效果。
 
-Identity 的独立真实浏览器入口为 `IDENTITY_BACKEND_FIXTURE=/absolute/rss-identity pnpm test:identity:browser`，复用 joint 的隔离 HTTPS 宿主并消费当前 React 产物。独立 DA 使用 `DEVICE_ACCESS_CANDIDATE=/absolute/da-candidate pnpm test:device-access:browser`，通过固定安装器、同源网关和真实 Chromium 验证会话、OIDC 与企业 RP 目录。浏览器结果与已有 HTTP joint、显式 demo、Windows/macOS 真机效果分别记录；正式后端拒绝不会回退到 mock。
+Identity 的独立真实浏览器入口为 `IDENTITY_BACKEND_FIXTURE=/absolute/rss-identity pnpm test:identity:browser`，复用 joint 的隔离 HTTPS 宿主并消费当前 React 产物。MDM 的 Platform SSO 管理配置与注册状态分别读取；未登录原生 Web SSO 的后端准入前置缺口由 [#3431](https://dev.azure.com/shengming0923/rss/_workitems/edit/3431) 跟踪，当前不提供该登录入口。独立 DA 使用 `DEVICE_ACCESS_CANDIDATE=/absolute/da-candidate pnpm test:device-access:browser`，通过固定安装器、同源网关和真实 Chromium 验证会话、OIDC 与企业 RP 目录。浏览器结果与已有 HTTP joint、显式 demo、Windows/macOS 真机效果分别记录；正式后端拒绝不会回退到 mock。

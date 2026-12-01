@@ -241,6 +241,15 @@ http {
                       protection=dict(active_file=RUNTIME + '/protection', historical_files=[],
                                       fingerprint_file=RUNTIME + '/fingerprint'),
                       cursor_key_file=RUNTIME + '/cursor')
+        # Enable the real custody owner for the empty materials directory; no material or receipt is seeded.
+        write(runtime / 'recovery.key', secrets.token_bytes(32))
+        command('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+                '-subj', '/CN=DA recovery fixture', '-keyout', runtime / 'recovery-recipient.key',
+                '-out', runtime / 'recovery-recipient.crt')
+        (runtime / 'recovery-recipient.key').chmod(0o600)
+        config['recovery'] = dict(active_key='browser', key_files={'browser': RUNTIME + '/recovery.key'},
+            recipients=[dict(certificate_file=RUNTIME + '/recovery-recipient.crt',
+                             private_key_file=RUNTIME + '/recovery-recipient.key')])
         config['browser'].update(origin=self.origin, certificate_file=RUNTIME + '/tls.crt',
                                  private_key_file=RUNTIME + '/tls.key')
         config['registration']['listener'].update(origin=self.device_origin,
@@ -308,6 +317,11 @@ http {
         self.sql(f"BEGIN; SET LOCAL rss.tenant_id='{self.tenant}'; "
                  "INSERT INTO rss_da.relying_parties(tenant_id,id,revision,document) "
                  f"VALUES('{self.tenant}','{RP_ID}',1,'{json.dumps(row)}'::jsonb); COMMIT;")
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('da_management_fixture',Path(__file__).with_name('management-fixture.py'))
+        module=importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.management_case=module.seed(self)
         self.container('server', '--user', '10001:10001', '--read-only', '--cap-drop=ALL',
                        '--security-opt=no-new-privileges:true', '--mount',
                        f'type=volume,source={self.project},volume-subpath=runtime,target={RUNTIME},readonly',
@@ -390,7 +404,7 @@ http {
     def browser(self, idp=None):
         fixture = dict(origin=self.origin, tenant=self.tenant, management=self.management,
                        account=self.account, reader=self.reader, rp=RP_ID, idp=idp,
-                       rpCallback=RP_CALLBACK, upstreamPort=self.upstream_port,
+                       rpCallback=RP_CALLBACK, upstreamPort=self.upstream_port, managementCase=self.management_case,
                        cert=str(self.gateway / 'tls.crt'), ca=str(self.issuer / 'ca.crt'))
         env = {key: value for key, value in os.environ.items()
                if key not in {'DEBUG', 'DEBUG_FILE', 'NODE_DEBUG', 'PWDEBUG'}}

@@ -24,10 +24,18 @@ export function ReadState({
     </>
   )
 }
-export function WriteStatus({ state, query }: { state: WriteState; query?: () => unknown }) {
+export function WriteStatus({
+  state,
+  query,
+  locator = true,
+}: {
+  state: WriteState
+  query?: () => unknown
+  locator?: boolean
+}) {
   return (
     <div role="status">
-      {state.id && (
+      {locator && state.id && (
         <p>
           原操作：<code>{state.id}</code> · {state.state}
         </p>
@@ -76,16 +84,4 @@ export function DirectoryControls({
       onNext={() => void d.following()}
     />
   )
-}
-export function Unavailable({ reason }: { reason: string | null }) {
-  return (
-    <Alert
-      type="info"
-      title="当前正式能力尚未接入"
-      description={reason ?? '此能力不提供正式编辑入口。'}
-    />
-  )
-}
-export function Json({ value }: { value: unknown }) {
-  return <pre className="da-json">{JSON.stringify(value, null, 2)}</pre>
 }

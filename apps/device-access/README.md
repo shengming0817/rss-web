@@ -1,6 +1,6 @@
 # RSS Device Access
 
-独立 React + TypeScript + Ant Design 管理应用。生产提供企业 RP 目录与账户安全。
+独立 React + TypeScript + Ant Design 管理应用。生产提供精确 DA 设备管理、登录配置、企业配置和账户安全。
 
 ## 开发与演示
 
@@ -12,7 +12,8 @@ pnpm dev:device-access:demo
 # demo / demo；只读账号 reader / demo
 ```
 
-演示提供计算机详情及快速查看，并在详情中展示资产归属、账号绑定、企业 Passkey、恢复材料和轮换。演示使用 loopback HTTP mock 服务，含合成登录、Cookie / CSRF、拒权、冲突、响应未知、过期和离线场景。页面不直接读写 fixtures；现有共享 session owner 仍持有认证状态。演示不调用真实设备或产生有效恢复材料。切换故障后手动重新读取；未知写只能查询原操作，不自动重发。
+演示使用与生产相同的页面、client 和 DA 契约，loopback mock 提供合成登录、配置、企业 RP 与明确故障。演示不调用真实设备或产生有效恢复材料。切换故障后手动重新读取；未知写只显式核对原回执，不自动重发。注册授权与撤销允许使用原编号明确重试，若原授权请求未到达，重试可能签发授权。
+
 
 演示凭据只用于这个本地 HTTP 服务，不能用于任何正式宿主。demo 模式只允许 serve，禁止构建发布；生产入口不能导入 demo。
 
@@ -28,7 +29,11 @@ pnpm build:device-access
 
 ## 实际接口范围
 
-生产提供企业 RP 目录、精确只读详情和账户 WebAuthn。RP 目录消费固定 DA 候选的 Cookie 凭据、筛选、排序、字段投影与游标。共享会话控制器持有 Cookie 会话及 CSRF 过渡。真实计算机目录、绑定、配置编排和设备操作是完整管理台 [#2925](https://dev.azure.com/shengming0923/rss/_workitems/edit/2925) 的交付范围，现有显式 demo 支持这些交互的演示。
+生产以正式 DA 设备 UUID 定位，读取组件/健康、配置诊断、报告历史及 PSSO 注册状态，管理绑定、因子重置、解绑、注册授权与撤销。配置支持租户默认和单设备覆盖，禁用设备覆盖会阻止默认配置回退；支持版本、CAS 发布、原回执和签名导出。企业 RP 与账户映射消费真实写接口；账户映射在独立宿主没有原回执入口，未知结果保持未知。
+
+恢复材料支持独立输入精确 UUID 和版本，不依赖目录读取权限。披露使用设备、材料版本及用途绑定验证，最多显示 30 秒；隐藏、关闭、权限或身份改变即清除。响应丢失时只在原用途证明有效期间使用原编号恢复；失效后保留原结果未知。凭据授权及 Verify/Rotate 保留绑定代际和策略版本。设备自报与独立验证分别展示，服务端受理不能证明设备效果。
+
+当前后端没有独立设备总目录、Scope/组编排、资产归属、设备 Passkey 目录或通用审计查询。设备定位不转换 MDM/Agent ID。PSSO 管理配置与注册状态消费当前接口。MDM 未登录原生 Web SSO 的后端准入前置缺口由 [#3431](https://dev.azure.com/shengming0923/rss/_workitems/edit/3431) 跟踪；当前不提供该登录入口，真实系统效果由 P9 验收。
 
 ## 验证
 
@@ -56,3 +61,9 @@ pnpm generate:contracts
 固定 DA 的 Web 验收使用 `DEVICE_ACCESS_CANDIDATE=/absolute/da-candidate pnpm test:device-access:browser`。runner 使用候选安装器、隔离的 PostgreSQL、真实 Chromium 和 Keycloak。清理失败时，可用 `pnpm test:device-access:browser --cleanup <输出的临时目录>` 重新确认清理。
 
 上游参考：React v19.2.0 `packages/use-sync-external-store/src/useSyncExternalStoreShimClient.js`、Ant Design 6.0.0 `components/modal/Modal.tsx`；W3C WebAuthn Level 3（2026-08-25）§5.1.8–§5.1.10。不复制认证器密码学。
+
+用途 Cookie 由同源 Web Locks 独占协调，覆盖标签页和页面重载。用途验证保留服务端正式期限，发送前再次核对操作号与期限；普通配置发布先在同一锁内清理实际 Cookie。清理失败属于尚未发送，可以明确重试。需要 Web Locks 与 WebAuthn JSON 能力的操作在浏览器缺失能力时停止发送。业务 401 由现有会话 owner 查询 Identity；同一登录仍有效时保留原操作，真实会话失效时退出。UUID 字段统一规范化，RP ID、回调与其他自由文本保留原文。未知创建按精确对象锁定，并在未决操作列表保留回执坐标，其他对象可继续使用。
+
+参考：[W3C Web Locks](https://www.w3.org/TR/web-locks/) 的同源排他锁与文档退出释放语义；[RFC 9562 §4](https://www.rfc-editor.org/rfc/rfc9562.html#section-4) 的 UUID 文本格式。
+
+联邦用途回跳在异步读取配置和 Identity 之前取得同源租约，确认会话后交接到同一个 SecurityClient，保留至显式注册、移除或取消。现有五分钟 flow locator 只限制本地租约占用；实际用途与期限仍由服务端 Cookie 校验，不推导为管理写入的用途授权。普通写在途取消会等待该请求及其清理完成，再释放租约。不会持久化 Cookie、认证状态或额外回跳资料。

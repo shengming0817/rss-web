@@ -6,7 +6,6 @@ import { it, expect, vi } from 'vitest'
 import axios from 'axios'
 import AxiosMockAdapter from 'axios-mock-adapter'
 import { createDeviceAccessTransport, loadDeviceAccessHostConfig } from './device-access'
-import { createDeviceAccessDemoTransport } from './device-access-demo'
 it('uses the generated DA reads and exact host configuration on one origin', async () => {
   const instance = axios.create()
   const mock = new AxiosMockAdapter(instance)
@@ -69,7 +68,7 @@ it('uses the generated DA reads and exact host configuration on one origin', asy
       readEnterpriseConfiguration(transport, { pathParams: { tenant, id: 'rp:app' } }),
     ).rejects.toMatchObject({ status: 401, cause, code })
   }
-  for (const path of [base, '/api/v1/mdm-host/config.json', '/api/da-demo/computers'])
+  for (const path of [base, '/api/v1/mdm-host/config.json'])
     await expect(
       transport.request({ method: 'GET', path, successStatus: 200, decode: (v) => v }),
     ).rejects.toMatchObject({ cause: 'client' })
@@ -84,31 +83,29 @@ it('uses the generated DA reads and exact host configuration on one origin', asy
   ).rejects.toMatchObject({ cause: 'client' })
   mock.restore()
 })
-it('allows candidate endpoints only through a loopback-only explicit demo factory', async () => {
-  vi.stubGlobal('window', { location: { hostname: 'evil.example' } })
-  expect(() => createDeviceAccessDemoTransport()).toThrow()
-  vi.stubGlobal('window', { location: { hostname: '127.0.0.1' } })
+it('keeps unknown and malformed business errors uncertain instead of authorizing a retry', async () => {
   const instance = axios.create(),
-    mock = new AxiosMockAdapter(instance),
-    spy = vi.spyOn(axios, 'create').mockReturnValueOnce(instance),
-    transport = createDeviceAccessDemoTransport()
+    mock = new AxiosMockAdapter(instance)
+  const spy = vi.spyOn(axios, 'create').mockReturnValueOnce(instance)
+  const transport = createDeviceAccessTransport()
   spy.mockRestore()
-  mock.onAny().reply(200, { items: [] })
-  await transport.request({
-    method: 'GET',
-    path: '/api/da-demo/computers',
-    successStatus: 200,
-    decode: (v) => v,
-  })
-  expect(mock.history.get).toHaveLength(1)
+  const tenant = '11111111-1111-4111-8111-111111111111',
+    path = '/api/v1/tenants/' + tenant + '/device-access/enterprise/configuration',
+    json = { 'content-type': 'application/json' }
+  for (const [status, body] of [
+    [409, { code: 'future_conflict' }],
+    [403, { code: 'reauthentication_required', extra: true }],
+    [409, { code: 'operation_conflict', issuanceId: 'bad' }],
+    [400, { code: 'action_not_supported', detail: 'untrusted' }],
+  ] as const) {
+    mock.onGet(path).reply(status, body, json)
+    await expect(
+      listEnterpriseConfigurations(transport, { pathParams: { tenant } }),
+    ).rejects.toMatchObject({ cause: 'protocol' })
+  }
+  mock.onGet(path).reply(409, { code: 'operation_conflict' }, json)
   await expect(
-    transport.request({
-      method: 'GET',
-      path: '/api/v1/tenants/{tenant}/devices',
-      successStatus: 200,
-      decode: (v) => v,
-    }),
-  ).rejects.toMatchObject({ cause: 'client' })
+    listEnterpriseConfigurations(transport, { pathParams: { tenant } }),
+  ).rejects.toMatchObject({ cause: 'wire', code: 'operation_conflict' })
   mock.restore()
-  vi.unstubAllGlobals()
 })

@@ -1,5 +1,5 @@
 import { BindingEditor } from './BindingEditor'
-import { EnterpriseEditor } from './EnterpriseEditor'
+import { EnterpriseEditor, useEnterprisePending } from './EnterpriseEditor'
 import { PlatformSso } from './PlatformSso'
 import { ExactMaterialDisclosure } from './RecoveryDisclosure'
 import { devicePermission } from './DeviceSecurity'
@@ -180,6 +180,7 @@ function Bindings({
         <PlatformSso runtime={runtime} locale={locale} device={device} />
         <ExactMaterialDisclosure
           runtime={runtime}
+          rssLoginOnly
           credentials={recoveryCredentials}
           locale={locale}
           device={device}
@@ -198,6 +199,7 @@ export function DeviceAccess({ runtime, locale }: { runtime: Runtime; locale: Lo
     [query, setQuery] = useState<Query>({ limit: 100 }),
     [enterprise, setEnterprise] = useState<{ id: string | null; key: number } | null>(null),
     enterpriseGuard = useSelectionGuard(),
+    enterprisePending = useEnterprisePending(runtime),
     read = usePageRead(
       `${binding}/enterprise/${JSON.stringify(query)}`,
       (signal) => deviceAccess.enterprise(query, signal),
@@ -287,6 +289,17 @@ export function DeviceAccess({ runtime, locale }: { runtime: Runtime; locale: Lo
               />
             </>
           )}
+          {[...enterprisePending.entries].map(([object, input]) => (
+            <p key={input.operationId}>
+              {l('原结果未知', 'Original result unknown')}: {object} · {input.operationId}{' '}
+              <Button
+                disabled={enterpriseGuard.locked}
+                onClick={() => setEnterprise({ id: object, key: Date.now() })}
+              >
+                {l('继续核对原操作', 'Resume original operation')}
+              </Button>
+            </p>
+          ))}
           {enterprise && (
             <EnterpriseEditor
               key={`${enterprise.id}/${enterprise.key}`}

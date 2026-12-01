@@ -2,7 +2,11 @@ import type { SessionOwner } from '@rss/auth-core'
 import type { HttpTransport, NoContentRequest, RequestOptions } from '@rss/api/identity'
 
 /** Bind this client to the current identity; rotation still uses the sole owner's current CSRF. */
-export function bindSession(transport: HttpTransport, owner: SessionOwner): HttpTransport {
+export function bindSession(
+  transport: HttpTransport,
+  owner: SessionOwner,
+  policy: { confirmIdentityOnUnauthorized?: boolean } = {},
+): HttpTransport {
   const initial = owner.getSnapshot()
   if (!initial.session || !initial.identity || !initial.tenant) throw new Error('Session required')
   const { tenant, session, identity } = initial
@@ -29,7 +33,7 @@ export function bindSession(transport: HttpTransport, owner: SessionOwner): Http
                 },
               }),
         } as RequestOptions<unknown>)
-      })
+      }, policy)
     },
   } as HttpTransport
 }

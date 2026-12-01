@@ -117,3 +117,51 @@ it('sends the exact binding CAS and operation intent while preserving pending ap
     body: input,
   })
 })
+it('recovers only the exact original RP result and reads PSSO status independently of configuration', async () => {
+  const input = {
+    operationId: id,
+    expectedRevision: 1,
+    configuration: {
+      kind: 'relying_party' as const,
+      id: 'app',
+      enabled: false,
+      callback: 'https://app.example.test/callback',
+      capabilities: ['native_key' as const],
+    },
+  }
+  expect(
+    await fixture({
+      operationId: id,
+      applicationId: 'app',
+      revision: 2,
+      enabled: false,
+    }).core.applicationOperation(input),
+  ).toMatchObject({ operationId: id, revision: 2 })
+  await expect(
+    fixture({
+      operationId: id,
+      applicationId: 'different',
+      revision: 2,
+      enabled: false,
+    }).core.applicationOperation(input),
+  ).rejects.toThrow('Wrong original')
+  const state = {
+    installation: id,
+    device: binding.device,
+    binding: id,
+    bindingGeneration: 1,
+    deployment: 'trusted',
+    evidence: [],
+    deviceRegistration: 'current',
+    userRegistration: 'historical',
+    login: 'recovering',
+    passwordExchange: null,
+  }
+  expect(await fixture(state).core.platformStatus(binding.device, id)).toMatchObject({
+    userRegistration: 'historical',
+    login: 'recovering',
+  })
+  await expect(fixture(state).core.platformStatus(binding.device, other)).rejects.toThrow(
+    'Wrong Platform',
+  )
+})

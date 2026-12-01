@@ -74,6 +74,28 @@ async function response(page, method, path, action, expected) {
   return result
 }
 
+async function emptyDirectory(page, name) {
+  try {
+    await page
+      .getByRole('region', { name, exact: true })
+      .getByRole('status')
+      .filter({ hasText: '当前页 0 条' })
+      .waitFor()
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        phase,
+        alerts: await page.getByRole('alert').allTextContents(),
+        statuses: await page.getByRole('status').allTextContents(),
+        regions: await page
+          .getByRole('region')
+          .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-label'))),
+      }),
+    )
+    throw error
+  }
+}
+
 async function localLogin(page, credentials = account) {
   await page.goto(loginUrl)
   await page.getByLabel('账号', { exact: true }).fill(credentials.login)
@@ -140,12 +162,12 @@ async function accountSecurity(page) {
   )
   await button(page, '明确注册').click()
   const record = page
-    .getByRole('dialog')
+    .locator('.da-surface')
     .getByRole('status')
-    .filter({ hasText: /原操作.*unknown/ })
+    .filter({ hasText: '凭据变更结果未知' })
   await record.waitFor()
   require((await completion.promise) === 200, 'unknown registration did not reach the fixed DA')
-  const operation = await record.locator('code').textContent()
+  require(await button(page, '明确注册').isDisabled(), 'unknown registration was retryable')
   await response(
     page,
     'GET',
@@ -153,13 +175,11 @@ async function accountSecurity(page) {
     () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
     200,
   )
-  require((await record.locator('code').textContent()) ===
-    operation, 'revalidation changed original receipt')
-  require(await button(page, '明确注册').isDisabled(), 'unknown registration was retryable')
+  await record.waitFor()
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })),
   )
-  await record.waitFor({ state: 'hidden' })
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
   await response(
     page,
     'GET',
@@ -170,16 +190,17 @@ async function accountSecurity(page) {
       ),
     200,
   )
-  const restored = page
-    .locator('.da-surface')
-    .getByRole('status')
-    .filter({ hasText: /原操作.*unknown/ })
-  await restored.waitFor()
-  require((await restored.locator('code').textContent()) ===
-    operation, 'page-cache restore changed original receipt')
+  await record.waitFor()
+  require(await button(
+    page,
+    '注册 WebAuthn 凭据',
+  ).isDisabled(), 'page-cache restore unlocked unknown registration')
   await button(page, '刷新凭据目录').click()
   checks.push('unknown-webauthn-write-survives-session-and-page-cache-revalidation')
 
+  await managementJourney(page)
+  await openAccountSecurity(page)
+  phase = 'account-security-remove'
   const row = page.getByRole('row').filter({ hasText: label })
   await row.getByRole('button', { name: '移除', exact: true }).click()
   const [removed] = await Promise.all([
@@ -328,11 +349,243 @@ async function verifyDirectory401() {
     await page.goBack()
     await overview(page)
     await readWith('invalid_identity')
-    await page.getByLabel('账号', { exact: true }).waitFor()
-    checks.push('directory-401-notice-matches-session-state')
+    await page.getByRole('alert').filter({ hasText: '登录仍有效' }).waitFor()
+    await button(page, '退出').waitFor()
+    checks.push('directory-401-confirms-live-identity-without-replay')
   } finally {
     await context.close()
   }
+}
+
+async function managementJourney(page) {
+  const item = fixture.managementCase
+  phase = 'da-exact-device-observation'
+  const devicePath = '/api/v1' + tenantPath + '/da/admin/devices/' + item.device
+  await response(
+    page,
+    'GET',
+    devicePath + '/status',
+    () => page.goto(origin + tenantPath + '/computers/' + item.device + '/status'),
+    200,
+  )
+  phase = 'da-device-status-render'
+  await page
+    .getByRole('region', { name: '组件与健康', exact: true })
+    .getByText('尚无当前观察', { exact: true })
+    .waitFor()
+  const bindings = '/api/v1' + tenantPath + '/devices/' + item.device + '/device-access'
+  await response(
+    page,
+    'GET',
+    bindings,
+    () => page.getByRole('tab', { name: '账号与绑定', exact: true }).click(),
+    200,
+  )
+  phase = 'da-bindings-render'
+  await emptyDirectory(page, '设备绑定目录')
+  await response(
+    page,
+    'GET',
+    bindings + '/materials',
+    () => page.getByRole('tab', { name: '恢复与轮换', exact: true }).click(),
+    200,
+  )
+  phase = 'da-materials-render'
+  await emptyDirectory(page, '恢复材料目录')
+  checks.push('exact-da-device-empty-observation-binding-and-materials-real-http')
+  phase = 'da-configuration-purpose-and-unknown'
+  await page.goto(origin + tenantPath + '/configurations')
+  const row = page.getByRole('row').filter({ hasText: item.policy })
+  await row.getByRole('button', { name: '读取详情', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '登录配置', exact: true })
+  await dialog.getByLabel('windows', { exact: true }).check()
+  const write = '/api/v1' + tenantPath + '/device-access/configurations'
+  let configurationWrites = 0
+  const countWrite = (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === write)
+      configurationWrites++
+  }
+  page.on('request', countWrite)
+  await dialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  await dialog.getByRole('button', { name: '验证此操作用途', exact: true }).waitFor()
+  require(configurationWrites === 0, 'protected draft was submitted before purpose authentication')
+  require(await dialog
+    .getByRole('button', { name: '明确发布', exact: true })
+    .isDisabled(), 'protected draft was not fenced before proof')
+  await dialog.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+  await dialog.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+  let committed, operationId
+  await page.route(
+    (url) => url.pathname === write,
+    async (route) => {
+      operationId = JSON.parse(route.request().postData()).operationId
+      const result = await route.fetch({ maxRetries: 0 })
+      committed = result.status()
+      await result.dispose()
+      await route.abort('failed')
+    },
+    { times: 1 },
+  )
+  await dialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  await dialog.getByRole('button', { name: '查询原操作', exact: true }).waitFor()
+  require(committed === 200, 'configuration change was not committed before response loss')
+  await response(
+    page,
+    'GET',
+    '/api/v1' + tenantPath + '/da/admin/configuration-operations/' + operationId,
+    () => dialog.getByRole('button', { name: '查询原操作', exact: true }).click(),
+    200,
+  )
+  await dialog.getByRole('button', { name: '原操作已确认，返回目录', exact: true }).waitFor()
+  require(configurationWrites === 1, 'protected configuration was replayed')
+  page.off('request', countWrite)
+  checks.push('configuration-purpose-cas-and-original-receipt-after-response-loss')
+  await dialog.getByRole('button', { name: '原操作已确认，返回目录', exact: true }).click()
+  // A second protected success must retire its one-use Cookie before an ordinary write.
+  await page
+    .getByRole('row')
+    .filter({ hasText: item.policy })
+    .getByRole('button', { name: '读取详情', exact: true })
+    .click()
+  const nextDialog = page.getByRole('dialog', { name: '登录配置', exact: true })
+  await nextDialog.getByLabel('windows', { exact: true }).uncheck()
+  await nextDialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  await nextDialog.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+  await nextDialog.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+  const cancellation = Promise.withResolvers(),
+    releaseCancel = Promise.withResolvers()
+  await page.route(
+    '**/webauthn/operation/cancel',
+    async (route) => {
+      cancellation.resolve()
+      await releaseCancel.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await response(
+    page,
+    'POST',
+    write,
+    () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+    200,
+  )
+  await cancellation.promise
+  let ordinarySent = false
+  const observe = (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === write)
+      ordinarySent = true
+  }
+  page.on('request', observe)
+  await nextDialog.getByRole('button', { name: '明确发布', exact: true }).click()
+  // The handler's definite pre-dispatch rejection is the observable barrier.
+  await nextDialog.getByRole('status').filter({ hasText: '另一个认证任务' }).waitFor()
+  require(!ordinarySent, 'ordinary write raced purpose Cookie cancellation')
+  const cancelled = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === identity + '/webauthn/operation/cancel',
+  )
+  releaseCancel.resolve()
+  await cancelled
+  await page.waitForFunction(
+    async () =>
+      !(await globalThis.navigator.locks.query()).held.some(
+        (lock) => lock.name === 'rss.identity.operation-cookie',
+      ),
+  )
+  await page.route(
+    '**/webauthn/operation/cancel',
+    (route) => route.fulfill({ status: 503, json: { code: 'unavailable' } }),
+    { times: 1 },
+  )
+  await response(
+    page,
+    'POST',
+    identity + '/webauthn/operation/cancel',
+    () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+    503,
+  )
+  await nextDialog.getByRole('status').filter({ hasText: 'idle' }).waitFor()
+  require(!ordinarySent, 'ordinary publication dispatched after failed cleanup')
+  require((await nextDialog.getByRole('button', { name: '查询原操作', exact: true }).count()) ===
+    0, 'unsent publication was recorded as unknown')
+  await response(
+    page,
+    'POST',
+    write,
+    () => nextDialog.getByRole('button', { name: '明确发布', exact: true }).click(),
+    200,
+  )
+  page.off('request', observe)
+  await page.keyboard.press('Escape')
+  await nextDialog.waitFor({ state: 'hidden' })
+  checks.push('confirmed-purpose-cookie-retirement-before-next-ordinary-publication')
+  phase = 'shared-purpose-cookie-reload-and-two-tabs'
+  await row.getByRole('button', { name: '读取详情', exact: true }).click()
+  const orphan = page.getByRole('dialog', { name: '登录配置', exact: true })
+  await orphan.getByLabel('windows', { exact: true }).check()
+  await orphan.getByRole('button', { name: '明确发布', exact: true }).click()
+  await orphan.getByRole('button', { name: '验证此操作用途', exact: true }).click()
+  await orphan.getByText('用途认证完成，请明确再次提交原请求。', { exact: true }).waitFor()
+  const hasCookie = async () =>
+    (await page.context().cookies(origin)).some(
+      (cookie) => cookie.name === '__Host-identity-operation',
+    )
+  require(await hasCookie(), 'real purpose finish did not set operation cookie')
+  // Deliberately lose page-exit cleanup; the next client must handle the real orphan cookie.
+  await page.route('**/webauthn/operation/cancel', (route) => route.abort('failed'))
+  await page.reload()
+  await row.getByRole('button', { name: '读取详情', exact: true }).waitFor()
+  await page.unroute('**/webauthn/operation/cancel')
+  require(await hasCookie(), 'reload fixture did not retain the orphan cookie')
+  await row.getByRole('button', { name: '读取详情', exact: true }).click()
+  const fresh = page.getByRole('dialog', { name: '登录配置', exact: true })
+  const sibling = await page.context().newPage()
+  try {
+    await sibling.goto(origin + tenantPath + '/configurations')
+    await sibling.evaluate(
+      () =>
+        new Promise((ready) => {
+          void globalThis.navigator.locks.request('rss.identity.operation-cookie', async () => {
+            await new Promise((release) => {
+              globalThis.releaseFixtureCookie = release
+              ready()
+            })
+          })
+        }),
+    )
+    let sent = false
+    const observe = (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === write) sent = true
+    }
+    page.on('request', observe)
+    await fresh.getByRole('button', { name: '明确发布', exact: true }).click()
+    await fresh.getByRole('status').filter({ hasText: '另一个认证任务' }).waitFor()
+    require(!sent &&
+      (await hasCookie()), 'another tab lease was bypassed or its cookie was cleared')
+    await sibling.evaluate(() => globalThis.releaseFixtureCookie())
+    await page.waitForFunction(
+      async () =>
+        !(await globalThis.navigator.locks.query()).held.some(
+          (lock) => lock.name === 'rss.identity.operation-cookie',
+        ),
+    )
+    await response(
+      page,
+      'POST',
+      write,
+      () => fresh.getByRole('button', { name: '明确发布', exact: true }).click(),
+      200,
+    )
+    require(!(await hasCookie()), 'fresh client failed to retire orphan cookie before ordinary publish')
+    page.off('request', observe)
+    checks.push('two-tabs-coordinate-cookie-and-reloaded-client-cleans-real-orphan')
+  } finally {
+    await sibling.close()
+  }
+  await page.keyboard.press('Escape')
+  await fresh.waitFor({ state: 'hidden' })
 }
 
 async function localJourney() {
@@ -389,18 +642,41 @@ async function localJourney() {
     const row = page.getByRole('row').filter({ hasText: rp })
     await row.waitFor()
     await page.setViewportSize({ width: 390, height: 844 })
-    require(await page.evaluate(
-      () => document.documentElement.scrollWidth <= window.innerWidth,
-    ), 'long RP callback overflowed the mobile page')
+    try {
+      // Ant Design's responsive menu settles through ResizeObserver after the viewport changes.
+      await page.waitForFunction(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+        undefined,
+        { timeout: 5000 },
+      )
+    } catch {
+      console.error(
+        JSON.stringify({
+          phase,
+          overflow: await page.evaluate(() =>
+            Array.from(document.querySelectorAll('body *'))
+              .map((e) => ({
+                tag: e.tagName,
+                classes: typeof e.className === 'string' ? e.className : '',
+                x: e.getBoundingClientRect().x,
+                width: e.getBoundingClientRect().width,
+              }))
+              .filter((e) => e.x + e.width > innerWidth + 1)
+              .slice(0, 12),
+          ),
+        }),
+      )
+      throw new JourneyError('long RP callback overflowed the mobile page')
+    }
     phase = 'enterprise-detail'
     await response(
       page,
       'GET',
       directory + '/rp%3A' + rp,
-      () => row.getByRole('button', { name: '完整详情', exact: true }).click(),
+      () => row.getByRole('button', { name: '读取详情', exact: true }).click(),
       200,
     )
-    const detail = page.getByRole('dialog', { name: '企业 RP 完整详情（只读）' })
+    const detail = page.getByRole('dialog', { name: '企业配置' })
     await detail.getByText(rpCallback, { exact: true }).waitFor()
     await detail.getByText('a'.repeat(64), { exact: true }).waitFor()
     await page.keyboard.press('Escape')
@@ -408,6 +684,16 @@ async function localJourney() {
     checks.push('cookie-only-rp-list-detail-and-long-callback-at-390px')
     await page.setViewportSize({ width: 1280, height: 720 })
 
+    phase = 'da-configuration-directory'
+    await response(
+      page,
+      'GET',
+      '/api/v1' + tenantPath + '/da/admin/configurations',
+      () => page.getByRole('link', { name: '登录配置', exact: true }).first().click(),
+      200,
+    )
+    await page.getByRole('heading', { name: '登录配置', exact: true }).waitFor()
+    checks.push('standalone-configuration-directory-real-cookie')
     await accountSecurity(page)
     await verifyAuthorization(page, current.csrfToken)
     await verifyDirectory401()
@@ -470,7 +756,7 @@ async function keycloakOtp() {
   return String((digest.readUInt32BE(digest.at(-1) & 15) & 0x7fffffff) % 1_000_000).padStart(6, '0')
 }
 
-async function keycloakSignIn(page, start, mode = 'sso') {
+async function keycloakSignIn(page, start, mode = 'sso', interleave = 'hold') {
   const journey = phase
   await start()
   phase = journey + '-keycloak-form'
@@ -502,23 +788,64 @@ async function keycloakSignIn(page, start, mode = 'sso') {
     await otp.waitFor()
     await otp.fill(await keycloakOtp())
   }
-  phase = journey + '-callback'
-  const result = await response(
-    page,
-    'GET',
-    callbackPath,
-    () => page.locator('#kc-login').click(),
-    303,
-  )
-  require(result.headers()['cache-control']?.includes('no-store'), 'missing callback no-store')
-  require(result.headers()['referrer-policy'] === 'no-referrer', 'missing callback no-referrer')
-  const target = new URL(result.headers().location, origin)
-  const expected = origin + '/auth/resume' + (mode === 'link' ? '?identity_result=linked' : '')
-  require(target.href === expected, 'callback did not settle as expected at ' + target.pathname)
+  let holder = null
   if (mode === 'step-up') {
-    require((await result.headerValue('set-cookie'))?.includes(
-      '__Host-identity-operation=',
-    ), 'step-up callback did not issue the HttpOnly purpose cookie')
+    holder = await page.context().newPage()
+    await holder.goto(origin + tenantPath + '/configurations')
+    await holder.evaluate(
+      () =>
+        new Promise((ready) => {
+          void globalThis.navigator.locks.request('rss.identity.operation-cookie', async () => {
+            await new Promise((release) => {
+              globalThis.releaseCallbackFence = release
+              ready()
+            })
+          })
+        }),
+    )
+  }
+  try {
+    phase = journey + '-callback'
+    const result = await response(
+      page,
+      'GET',
+      callbackPath,
+      () => page.locator('#kc-login').click(),
+      303,
+    )
+    if (holder) {
+      await page.getByRole('status').filter({ hasText: '正在等待其他标签页结束用途操作' }).waitFor()
+      require((await page.getByRole('alert').count()) ===
+        0, 'temporary callback contention became an error page')
+      if (interleave === 'clear-cookie') {
+        await holder.evaluate(async (identity) => {
+          const session = await globalThis.fetch(identity + '/session').then((r) => r.json())
+          const cancelled = await globalThis.fetch(identity + '/webauthn/operation/cancel', {
+            method: 'POST',
+            headers: { 'X-Identity-Request': '1', 'X-CSRF-Token': session.csrfToken },
+          })
+          if (cancelled.status !== 200) throw new Error('cookie cleanup fixture failed')
+        }, identity)
+        require(!(await page.context().cookies(origin)).some(
+          (cookie) => cookie.name === '__Host-identity-operation',
+        ), 'interleaved cleanup did not remove the callback purpose')
+      }
+      await holder.evaluate(() => globalThis.releaseCallbackFence())
+      await page.getByRole('heading', { name: '账户安全', exact: true }).waitFor()
+      checks.push('federated-callback-waits-for-preexisting-tab-lease-and-resumes')
+    }
+    require(result.headers()['cache-control']?.includes('no-store'), 'missing callback no-store')
+    require(result.headers()['referrer-policy'] === 'no-referrer', 'missing callback no-referrer')
+    const target = new URL(result.headers().location, origin)
+    const expected = origin + '/auth/resume' + (mode === 'link' ? '?identity_result=linked' : '')
+    require(target.href === expected, 'callback did not settle as expected at ' + target.pathname)
+    if (mode === 'step-up') {
+      require((await result.headerValue('set-cookie'))?.includes(
+        '__Host-identity-operation=',
+      ), 'step-up callback did not issue the HttpOnly purpose cookie')
+    }
+  } finally {
+    if (holder) await holder.close()
   }
 }
 
@@ -540,7 +867,7 @@ async function verifyOidcPurposes(page, provider, principal) {
     )
       writes.push(path)
   })
-  async function proof(dialog, action) {
+  async function proof(dialog, action, clearPurpose = false) {
     const purpose = phase
     const before = writes.length
     phase = purpose + '-eligible-provider'
@@ -580,6 +907,7 @@ async function verifyOidcPurposes(page, provider, principal) {
         require(headers.cookie && headers['x-csrf-token'], 'purpose request omitted Cookie or CSRF')
       },
       'step-up',
+      clearPurpose ? 'clear-cookie' : 'hold',
     )
     phase = purpose + '-resume'
     await page.waitForURL(origin + tenantPath + '/security')
@@ -594,7 +922,62 @@ async function verifyOidcPurposes(page, provider, principal) {
 
   phase = 'oidc-register-purpose'
   await button(page, '注册 WebAuthn 凭据').click()
+  await proof(registration, '认证注册用途', true)
+  phase = 'oidc-interleaved-cleanup-requires-new-explicit-proof'
+  await button(page, '注册 WebAuthn 凭据').click()
+  await registration.getByLabel('凭据名称', { exact: true }).fill(label)
+  const refused = page.waitForResponse(
+    (r) =>
+      r.request().method() === 'POST' &&
+      new URL(r.url()).pathname === identity + '/webauthn/register/begin',
+  )
+  await button(registration, '明确注册').click()
+  const rejection = await refused
+  require(rejection.status() >= 400 &&
+    rejection.status() < 500, 'lost callback purpose was accepted')
+  await page.getByRole('heading', { name: '账户安全', exact: true }).waitFor()
+  require((await page.evaluate(
+    async (path) => (await globalThis.fetch(path)).status,
+    identity + '/session',
+  )) === 200, 'purpose cleanup invalidated a valid login')
+  checks.push('interleaved-callback-cookie-cleanup-refuses-write-and-keeps-live-session')
   await proof(registration, '认证注册用途')
+  phase = 'oidc-purpose-cookie-two-tabs'
+  await page.getByRole('alert').filter({ hasText: '联邦用途验证已返回' }).waitFor()
+  const callbackCookie = (await page.context().cookies(origin)).find(
+    (cookie) => cookie.name === '__Host-identity-operation',
+  )?.value
+  require(callbackCookie, 'federated callback cookie was not present')
+  const sibling = await page.context().newPage()
+  try {
+    let posted = false
+    sibling.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        [
+          '/api/v1' + tenantPath + '/device-access/configurations',
+          identity + '/webauthn/operation/cancel',
+        ].includes(new URL(request.url()).pathname)
+      )
+        posted = true
+    })
+    await sibling.goto(origin + tenantPath + '/configurations')
+    await sibling
+      .getByRole('row')
+      .filter({ hasText: fixture.managementCase.policy })
+      .getByRole('button', { name: '读取详情', exact: true })
+      .click()
+    const editor = sibling.getByRole('dialog', { name: '登录配置', exact: true })
+    await editor.getByRole('button', { name: '明确发布', exact: true }).click()
+    await editor.getByRole('status').filter({ hasText: '另一个认证任务' }).waitFor()
+    require(!posted, 'another tab dispatched cleanup or publication over a federated purpose')
+    require((await page.context().cookies(origin)).find(
+      (cookie) => cookie.name === '__Host-identity-operation',
+    )?.value === callbackCookie, 'another tab cleared the federated callback purpose')
+    checks.push('federated-callback-cookie-held-until-explicit-consumption-across-tabs')
+  } finally {
+    await sibling.close()
+  }
   phase = 'oidc-explicit-register'
   await button(page, '注册 WebAuthn 凭据').click()
   await registration.getByLabel('凭据名称', { exact: true }).fill(label)
@@ -615,7 +998,8 @@ async function verifyOidcPurposes(page, provider, principal) {
   await button(row, '移除').click()
   await button(removal, '确认移除').click()
   await row.waitFor({ state: 'detached' })
-  require(writes.length === 3, 'explicit credential actions did not settle once each')
+  require(writes.length ===
+    4, 'explicit credential actions did not settle once each after the definite refusal')
   checks.push('oidc-register-and-remove-purpose-cookie-resume-and-explicit-writes')
 }
 

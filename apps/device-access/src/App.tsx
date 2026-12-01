@@ -5,7 +5,9 @@ import { Alert, Button, Card, Form, Input, Layout, Menu, Select, Space, Switch }
 import { usePresentation } from '@rss/core'
 import type { AuthenticationFlows, Provider, SessionOwner } from '@rss/auth-core'
 import { errorMessage } from './services/status'
-import { Applications, type ApplicationEditorProps } from './features/applications/Applications'
+import { Applications } from './features/applications/Applications'
+import { Computers, ComputerDetail } from './features/computers/Computers'
+import { Configurations } from './features/login-configurations/Configurations'
 import { AccountSecurity } from './features/account-security/AccountSecurity'
 function Login({
   session,
@@ -138,16 +140,13 @@ function Overview() {
     <>
       <h1>Device Access</h1>
       <Space wrap>
+        <Link to="/computers">设备定位</Link>
+        <Link to="/configurations">登录配置</Link>
         <Link to="/applications">企业应用</Link>
         <Link to="/security">账户安全</Link>
       </Space>
     </>
   )
-}
-export interface DaDemoPresentation {
-  controls: ComponentType
-  pages: ReadonlyArray<{ path: string; title?: string; component: ComponentType }>
-  applicationEditor: ComponentType<ApplicationEditorProps>
 }
 export function App({
   session,
@@ -160,7 +159,7 @@ export function App({
   session: SessionOwner
   tenant: string
   oidc: boolean
-  demo?: DaDemoPresentation | undefined
+  demo?: { controls: ComponentType } | undefined
   flows: AuthenticationFlows
   status?: string
 }) {
@@ -235,7 +234,8 @@ export function App({
     ['/', '概览'],
     ['/applications', '企业应用'],
     ['/security', '账户安全'],
-    ...(demo?.pages.flatMap(({ path, title }) => (title ? [[path, title]] : [])) ?? []),
+    ['/computers', '设备定位'],
+    ['/configurations', '登录配置'],
   ]
   const workspace = (
     <Layout className="da-surface">
@@ -279,14 +279,14 @@ export function App({
         <Routes>
           <Route path="/" element={<Overview />} />
           <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/applications" element={<Applications editor={demo?.applicationEditor} />} />
+          <Route path="/applications" element={<Applications />} />
           <Route
             path="/security"
             element={<AccountSecurity key={state.session?.id} oidc={oidc} />}
           />
-          {demo?.pages.map(({ path, component: Page }) => (
-            <Route key={path} path={path} element={<Page />} />
-          ))}
+          <Route path="/computers" element={<Computers />} />
+          <Route path="/computers/:deviceId/:tab?" element={<ComputerDetail />} />
+          <Route path="/configurations" element={<Configurations />} />
           <Route
             path="*"
             element={

@@ -115,9 +115,14 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
     if (!valid() || !provider || busy) return
     setBusy(true)
     try {
-      const target = await r.session.stepUp(
-        provider,
-        selected ? { kind: 'remove', credential: selected.id } : { kind: 'register' },
+      const control = new AbortController()
+      controller.current = control
+      await r.security.cancel()
+      const target = await r.security.ordinary(control.signal, () =>
+        r.session.stepUp(
+          provider!,
+          selected ? { kind: 'remove', credential: selected.id } : { kind: 'register' },
+        ),
       )
       if (!valid()) return
       r.flows.save('step-up', r.tenant)
@@ -182,12 +187,24 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
     <>
       <div className="da-toolbar">
         <h1>账户安全</h1>
+        {r.security.federated() && (
+          <Alert
+            type="info"
+            title="联邦用途验证已返回，请重新选择原凭据任务并明确执行。其他标签页会等待此用途结束。"
+            action={<Button onClick={cancel}>结束此用途验证</Button>}
+          />
+        )}
         <Button disabled={register.locked} onClick={() => setOpen(true)}>
           注册 WebAuthn 凭据
         </Button>
       </div>
       <ReadState {...reader} />
       <Button onClick={() => void reader.reload()}>刷新凭据目录</Button>
+      {(register.state.state === 'unknown' || removal.state.state === 'unknown') && (
+        <p role="status">
+          凭据变更结果未知。此接口没有原操作回执；请核对当前凭据目录，当前值不能证明原请求结果。不会自动重发。
+        </p>
+      )}
       {reader.data && (
         <table>
           <thead>
@@ -212,7 +229,7 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
           </tbody>
         </table>
       )}
-      <WriteStatus state={register.state} />
+      <WriteStatus state={register.state} locator={false} />
       <Alert
         type="info"
         title="注册和移除由浏览器 WebAuthn 完成；当前账户列表不证明凭据位于哪台计算机。"
@@ -247,7 +264,7 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
           </Form.Item>
         </Form>
         {authentication}
-        <WriteStatus state={register.state} />
+        <WriteStatus state={register.state} locator={false} />
         {register.state.proof && (
           <Button loading={busy} onClick={() => void prove()}>
             使用已有 WebAuthn 认证注册用途
@@ -269,7 +286,7 @@ export function AccountSecurity({ oidc }: { oidc: boolean }) {
         destroyOnHidden
       >
         <p>先验证绑定此凭据的移除用途，再提交；取消不会自动重发。</p>
-        <WriteStatus state={removal.state} />
+        <WriteStatus state={removal.state} locator={false} />
         {authentication}
       </Modal>
     </>
