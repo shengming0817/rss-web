@@ -97,24 +97,14 @@ body:has(> [data-rss-page-loading]) > :not([data-rss-page-loading]) {
   }
 }
 
-.device-facts {
-  margin: 12px 0;
-}
-.device-facts > div {
-  display: grid;
-  grid-template-columns: minmax(110px, 1fr) minmax(0, 3fr);
-  gap: 12px;
-  padding: 6px 0;
-}
-.device-facts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
 .da-surface .ant-layout-content {
   min-width: 0;
 }
-@media (max-width: 760px) {
-  .device-facts > div {
-    grid-template-columns: 1fr;
-  }
+.da-surface .ant-descriptions-item-content,
+.ant-modal .ant-descriptions-item-content {
+  overflow-wrap: anywhere;
+}
+.da-surface pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

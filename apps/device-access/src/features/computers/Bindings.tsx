@@ -5,8 +5,8 @@ import type { Binding, BindingInput } from '@rss/device-access/model'
 import { useDa, type DaRuntime } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { Catalog, Facts, PurposeProof } from '../../ui/management'
-import { ReadState, WriteStatus } from '../../ui/common'
+import { Catalog, PurposeProof } from '../../ui/management'
+import { DetailList, ReadState, WriteStatus } from '../../ui/common'
 const canonicalUuid = (value: string) => value.trim().toLowerCase()
 const validUuid = (value: string) =>
   /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(canonicalUuid(value)) &&
@@ -378,7 +378,7 @@ function BindingEditor({
         }
       />
       <WriteStatus state={op.state} query={() => void query()} />
-      <Facts value={observed ?? known} />
+      <BindingDetails binding={observed ?? known} />
     </Modal>
   )
 }
@@ -417,11 +417,45 @@ function OriginalBindingOperation({ device }: { device: string }) {
         </Button>
       </Form>
       <ReadState {...original} />
-      <Facts value={original.data} />
+      <BindingDetails binding={original.data} />
       <ReadState {...execution} />
-      <Facts value={execution.data} />
+      {execution.data && (
+        <DetailList
+          rows={[
+            ['任务编号', execution.data.taskId],
+            ['设备接收', execution.data.received ? '已接收' : '尚未确认'],
+            ['任务执行', executionStates[execution.data.execution]],
+            ['设备实际效果', execution.data.effect && effectStates[execution.data.effect.state]],
+            [
+              '设备失败原因',
+              execution.data.effect?.state === 'failed' ? execution.data.effect.reason : undefined,
+            ],
+            ['取消', cancellationStates[execution.data.cancellation]],
+            ['仍待清理', execution.data.cleanupPending ? '是' : '否'],
+          ]}
+        />
+      )}
       <ReadState {...offboarding} />
-      <Facts value={offboarding.data} />
+      {offboarding.data && (
+        <>
+          <p>离职处置：{offboarding.data.complete ? '已完成' : '尚未完成'}</p>
+          <p>Identity 会话：{offboardingStates[offboarding.data.operation.identity]}</p>
+          <ul>
+            {offboarding.data.devices.map((target) => (
+              <li key={target.bindingId}>
+                设备 {target.device} · 绑定 {target.bindingId} · 修订 {target.revision} ·{' '}
+                {offboardingStates[target.phase]}
+              </li>
+            ))}
+            {offboarding.data.operation.idp.map((target) => (
+              <li key={target.id}>
+                IdP 目标 {target.id} · 账户停用 {offboardingStates[target.account]} · 会话撤销{' '}
+                {offboardingStates[target.sessions]}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {original.data?.serverState === 'revoked' && (
         <OffboardingActions key={`${device}/${id}`} device={device} operation={id} />
       )}
@@ -507,7 +541,7 @@ function IdentityDisposition({ device, operation }: { device: string; operation:
       </Button>
       <WriteStatus state={mutation.state} locator={false} />
       <ReadState {...current} />
-      <Facts value={phase} />
+      {phase && <p>Identity 会话：{offboardingStates[phase]}</p>}
     </section>
   )
 }
@@ -554,10 +588,7 @@ function IdpDisposition({
   return (
     <section aria-label={`IdP 处置 ${target}`}>
       <ReadState {...current} />
-      <p>
-        账户禁用：
-        <Facts value={selected?.account} />
-      </p>
+      {selected && <p>账户停用：{offboardingStates[selected.account]}</p>}
       <Button
         danger
         disabled={
@@ -571,10 +602,7 @@ function IdpDisposition({
       >
         disable_account
       </Button>
-      <p>
-        会话撤销：
-        <Facts value={selected?.sessions} />
-      </p>
+      {selected && <p>会话撤销：{offboardingStates[selected.sessions]}</p>}
       <Button
         danger
         disabled={
@@ -593,5 +621,121 @@ function IdpDisposition({
       </Button>
       <WriteStatus state={mutation.state} locator={false} />
     </section>
+  )
+}
+
+const dispositions = { keep: '保留', disable: '停用', standard: '降为普通用户' }
+const serverStates = { pending: '待处理', active: '有效', revoked: '已撤销' }
+const accountSources = {
+  local: '本地账号',
+  active_directory: 'Active Directory',
+  entra: 'Microsoft Entra',
+}
+const effectStates = {
+  applied: '已应用',
+  failed: '失败',
+  unknown: '未知',
+  unbound: '已解绑',
+  whfb_retired: 'Windows Hello 已退役',
+  mac_account_created: 'macOS 账号已创建',
+}
+const executionStates = {
+  not_started: '尚未开始',
+  running: '执行中',
+  succeeded: '执行完成',
+  failed: '失败',
+  waiting_reboot: '等待重启',
+  unknown: '未知',
+}
+const cancellationStates = { none: '无', requested: '已请求', confirmed: '已确认' }
+const offboardingStates = {
+  pending: '待处理',
+  executing: '执行中',
+  confirmed: '已确认',
+  requires_authentication: '需要认证',
+  failed: '失败',
+  unknown: '未知',
+}
+const nativeStates = {
+  present: '已观察具备',
+  absent: '已观察不具备',
+  needs_administrator: '需要本机管理员',
+  unknown: '未知',
+}
+
+export function BindingDetails({ binding }: { binding: Binding | null | undefined }) {
+  if (!binding) return null
+  const { account, accountIntent, effect } = binding
+  const mac = effect?.state === 'applied' ? effect.mac : null
+  const windows = effect?.state === 'applied' ? effect.windows : null
+  const hello =
+    effect?.state === 'whfb_retired' ? effect.facts : windows?.kind === 'whfb' ? windows : null
+  return (
+    <DetailList
+      rows={[
+        ['绑定', binding.id],
+        ['原操作', binding.operationId],
+        ['主体', binding.principal],
+        ['实例', binding.instance],
+        ['策略', binding.policy],
+        ['策略版本', binding.policyVersion],
+        ['服务端状态', serverStates[binding.serverState]],
+        ['目标修订', binding.revision],
+        ['设备接收修订', binding.receivedRevision],
+        ['设备应用修订', binding.appliedRevision],
+        ['绑定代际', binding.bindingGeneration],
+        ['因子代际', binding.factorGeneration],
+        ['新建账号', accountIntent.kind === 'create' ? accountIntent.name : undefined],
+        [
+          '账户来源',
+          account?.platform === 'windows'
+            ? accountSources[account.authority.kind]
+            : account?.platform === 'macos'
+              ? 'macOS'
+              : null,
+        ],
+        ['计划账户处置', dispositions[binding.accountDisposition]],
+        [
+          '账户标识',
+          account?.platform === 'windows' ? account.sid : (account?.generatedUid ?? null),
+        ],
+        [
+          '目录域 SID',
+          account?.platform === 'windows' && account.authority.kind === 'active_directory'
+            ? account.authority.domainSid
+            : undefined,
+        ],
+        [
+          'Entra 租户',
+          account?.platform === 'windows' && account.authority.kind === 'entra'
+            ? account.authority.tenantId
+            : undefined,
+        ],
+        [
+          'Entra 对象',
+          account?.platform === 'windows' && account.authority.kind === 'entra'
+            ? account.authority.objectId
+            : undefined,
+        ],
+        ['设备实际效果', effect && effectStates[effect.state]],
+        ['设备失败原因', effect?.state === 'failed' ? effect.reason : undefined],
+        [
+          '实际账户处置',
+          effect?.state === 'unbound' || effect?.state === 'whfb_retired'
+            ? dispositions[effect.disposition]
+            : undefined,
+        ],
+        ['Secure Token', mac ? nativeStates[mac.secureToken] : undefined],
+        ['Volume Owner', mac ? nativeStates[mac.volumeOwner] : undefined],
+        ['FileVault 解锁', mac ? nativeStates[mac.filevaultUnlock] : undefined],
+        ['Windows Hello 策略', hello ? nativeStates[hello.policy] : undefined],
+        ['Windows Hello 注册', hello ? nativeStates[hello.registration] : undefined],
+        ['Windows Hello 硬件密钥', hello ? nativeStates[hello.hardwareKey] : undefined],
+        [
+          '设备恢复材料版本',
+          windows?.kind === 'rss_factor' ? (windows.recovery?.version ?? null) : undefined,
+        ],
+      ]}
+    />
   )
 }

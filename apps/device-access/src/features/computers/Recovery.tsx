@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Form, Input, InputNumber, Modal, Select } from 'antd'
-import type { CredentialOperation, CredentialPolicy } from '@rss/device-access/model'
+import type { CredentialOperation, CredentialPolicy, Material } from '@rss/device-access/model'
 import { identityKey, useDa } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { Catalog, Facts, PurposeProof } from '../../ui/management'
-import { ReadState, WriteStatus } from '../../ui/common'
+import { Catalog, PurposeProof } from '../../ui/management'
+import { DetailList, ReadState, WriteStatus } from '../../ui/common'
+import { utc } from '../../services/status'
+import { BindingDetails } from './Bindings'
 const columns = [
   'id',
   'version',
@@ -87,7 +89,7 @@ function Disclosure({
 }) {
   const r = useDa(),
     [secret, setSecret] = useState(''),
-    [metadata, setMetadata] = useState<unknown>(),
+    [metadata, setMetadata] = useState<Material>(),
     op = useMutation(`${device}/disclosure/${material.id}/${material.version}`),
     timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined),
     epoch = useRef(0),
@@ -183,7 +185,17 @@ function Disclosure({
           <Button onClick={() => setSecret('')}>立即清除明文</Button>
         </div>
       )}
-      <Facts value={metadata} />
+      {metadata && (
+        <DetailList
+          rows={[
+            ['材料', metadata.id],
+            ['版本', metadata.version],
+            ['托管', metadata.escrowed ? '已托管' : '未托管'],
+            ['有效性', materialStates[metadata.validity]],
+            ['失效时间', metadata.invalidatedAt === null ? undefined : utc(metadata.invalidatedAt)],
+          ]}
+        />
+      )}
     </Modal>
   )
 }
@@ -376,7 +388,7 @@ function CredentialRotation({ device }: { device: string }) {
         </Button>
       </Form>
       <ReadState {...binding} />
-      <Facts value={binding.data} />
+      <BindingDetails binding={binding.data} />
       <Form
         layout="vertical"
         disabled={publication.locked || run.locked || !!submitted || !!confirmed}
@@ -447,7 +459,7 @@ function CredentialRotation({ device }: { device: string }) {
       )}
       {confirmed && (
         <>
-          <Facts value={confirmed} />
+          <PolicyDetails policy={confirmed} />
           <Button disabled={!eligible || run.locked} onClick={() => void execute()}>
             明确发起凭据操作
           </Button>
@@ -465,7 +477,7 @@ function CredentialRotation({ device }: { device: string }) {
         />
       </Form.Item>
       <WriteStatus state={run.state} query={() => void queryRun()} />
-      <Facts value={result} />
+      {result && <CredentialResult operation={result} />}
       {result && (
         <>
           <Button
@@ -497,7 +509,7 @@ function CredentialRotation({ device }: { device: string }) {
         <Button htmlType="submit">读取原凭据操作</Button>
       </Form>
       <ReadState {...originalRun} />
-      <Facts value={originalRun.data} />
+      {originalRun.data && <CredentialResult operation={originalRun.data} />}
       <Form layout="inline" onFinish={() => setPolicyRead(versionDraft.toLowerCase())}>
         <Form.Item label="已有凭据授权版本 UUID" htmlFor="da-existing-credential-version">
           <Input
@@ -509,7 +521,7 @@ function CredentialRotation({ device }: { device: string }) {
         <Button htmlType="submit">读取已有授权版本</Button>
       </Form>
       <ReadState {...readPolicy} />
-      <Facts value={readPolicy.data} />
+      {readPolicy.data && <PolicyDetails policy={readPolicy.data} />}
       {readPolicy.data && loginOperation(readPolicy.data) && (
         <Button
           disabled={publication.locked || run.locked}
@@ -520,5 +532,69 @@ function CredentialRotation({ device }: { device: string }) {
       )}
       <p>授权、受理、应用和核对中分别呈现；后端仍会核验原运行是否可以替代。</p>
     </section>
+  )
+}
+
+const materialStates = {
+  unverified: '待核验',
+  verified: '已核验',
+  unknown: '未知',
+  superseded: '已替代',
+  revoked: '已撤销',
+}
+const credentialStates = {
+  accepted: '已受理',
+  pending_application: '待设备应用',
+  reconciling: '核对中',
+  superseded: '已替代',
+  unchanged: '未发生变更',
+  retired: '已退役',
+  applied: '已应用',
+}
+const policyKinds = {
+  rotate_rss_login: '轮换 RSS Login',
+  verify_rss_login: '核验 RSS Login',
+  collect_bitlocker: '采集 BitLocker',
+  verify_bitlocker: '核验 BitLocker',
+  rotate_bitlocker: '轮换 BitLocker',
+  rotate_local_administrator: '轮换本地管理员凭据',
+  verify_local_administrator: '核验本地管理员凭据',
+}
+
+function PolicyDetails({ policy }: { policy: CredentialPolicy }) {
+  const { operation } = policy
+  return (
+    <DetailList
+      rows={[
+        ['授权', policy.id],
+        ['授权版本', policy.version],
+        ['修订', policy.revision],
+        ['用途', policyKinds[operation.kind]],
+        ['是否启用', policy.enabled ? '已启用' : '已停用'],
+        ['生效时间', utc(policy.notBefore)],
+        ['到期时间', utc(policy.expiresAt)],
+        ['绑定', 'binding' in operation ? operation.binding : undefined],
+        ['绑定代际', 'bindingGeneration' in operation ? operation.bindingGeneration : undefined],
+      ]}
+    />
+  )
+}
+
+function CredentialResult({ operation }: { operation: CredentialOperation }) {
+  const { request, receipt } = operation
+  return (
+    <DetailList
+      rows={[
+        ['原操作', request.operationId],
+        ['操作', request.action === 'rotate' ? '轮换' : '核验'],
+        ['结果', credentialStates[operation.state]],
+        ['设备接收时间', utc(operation.receivedAt)],
+        ['绑定', request.bindingId],
+        ['绑定代际', request.bindingGeneration],
+        ['授权版本', request.policyVersion],
+        ['材料', receipt?.material],
+        ['材料版本', receipt?.version],
+      ]}
+    />
   )
 }

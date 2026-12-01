@@ -66,13 +66,21 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
         signal,
       })
     },
-    configurationOperation: (id: string, signal: AbortSignal) => {
-      id = uuid(id)
-      return api.getApiV1TenantsByTenantDaAdminConfigurationOperationsById(transport, {
-        pathParams: { tenant, id },
-        signal,
-      })
-    },
+    configurationOperation: (
+      id: string,
+      expected: { object: string; version: string; revision: number },
+      signal: AbortSignal,
+    ) =>
+      api.getApiV1TenantsByTenantDaAdminConfigurationOperationsById(
+        transport,
+        { pathParams: { tenant, id: uuid(id) }, signal },
+        (value) => {
+          same(value.id, expected.object)
+          same(value.version, expected.version)
+          same(value.revision, expected.revision)
+          return value
+        },
+      ),
     publish: (body: ConfigurationChange, signal: AbortSignal) => {
       body = canonicalConfiguration(body)
       return api.postApiV1TenantsByTenantDeviceAccessConfigurations(
@@ -414,13 +422,19 @@ export function createManagementClient(transport: HttpTransport, tenant: string)
         challenge,
       )
     },
-    applicationOperation: (operationId: string, signal: AbortSignal) => {
+    applicationOperation: (
+      operationId: string,
+      expected: { object: string; revision: number },
+      signal: AbortSignal,
+    ) => {
       operationId = uuid(operationId)
       return api.getApiV1TenantsByTenantDeviceAccessEnterpriseConfigurationOperationsByOperationId(
         transport,
         { pathParams: { tenant, operationId }, signal },
         (value) => {
           same(value.operationId, operationId)
+          same(value.applicationId, expected.object)
+          same(value.revision, expected.revision)
           return value
         },
       )

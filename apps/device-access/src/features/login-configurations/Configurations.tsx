@@ -2,11 +2,11 @@ import { canonicalConfiguration } from '@rss/device-access/model'
 import { useState } from 'react'
 import { Button, Checkbox, Form, Input, InputNumber, Modal, Select, Space, Switch } from 'antd'
 import type { ConfigurationChange, Publication } from '@rss/device-access/model'
-import { useDa } from '../../context'
+import { useDa, type DaRuntime } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { Catalog, Facts, PurposeProof, UnresolvedOperations } from '../../ui/management'
-import { ReadState, WriteStatus } from '../../ui/common'
+import { Catalog, PurposeProof, UnresolvedOperations } from '../../ui/management'
+import { DetailList, ReadState, WriteStatus } from '../../ui/common'
 const columns = ['id', 'revision', 'version', 'target', 'enabled', 'managedFields', 'configuration']
 export function Configurations() {
   const r = useDa(),
@@ -193,16 +193,7 @@ function ConfigurationEditor({
     const expected = op.state.receipt
     if (expected?.kind !== 'publication') return
     const value = await op.query(
-      async (id, signal) => {
-        const value = await r.client.configurationOperation(id, signal)
-        if (
-          value.id !== expected.object ||
-          value.version !== expected.version ||
-          value.revision !== expected.revision
-        )
-          throw new Error('Wrong original publication')
-        return value
-      },
+      (id, signal) => r.client.configurationOperation(id, expected, signal),
       () => true,
     )
     if (value) {
@@ -397,17 +388,24 @@ function ConfigurationEditor({
       <WriteStatus state={op.state} query={() => void query()} />
       {recovered && (
         <>
-          <Facts value={recovered} />
+          <PublicationDetails publication={recovered} />
           <Button onClick={close}>原操作已确认，返回目录</Button>
         </>
       )}
-      {observed && <Facts value={observed} />}
+      {observed && <PublicationDetails publication={observed} />}
       <p>当前修订 {known?.revision ?? 0}；发布受理不证明设备已应用。</p>
       <details>
         <summary>不可变历史版本</summary>
         <ReadState {...history} />
         <ReadState {...more} />
-        <Facts value={(more.data ?? history.data)?.items} />
+        {(more.data ?? history.data)?.items.map((publication) => (
+          <details key={publication.version}>
+            <summary>
+              修订 {publication.revision} · {publication.version}
+            </summary>
+            <PublicationDetails publication={publication} />
+          </details>
+        ))}
         <Button
           disabled={!(more.data ?? history.data)?.nextCursor}
           onClick={() => setHistoryCursor((more.data ?? history.data)?.nextCursor ?? null)}
@@ -423,7 +421,7 @@ function ConfigurationExport({ publication }: { publication: Publication }) {
   const r = useDa(),
     [lifetime, setLifetime] = useState(3600),
     [delivery, setDelivery] = useState<'da' | 'managed_mandatory'>('da'),
-    [value, setValue] = useState<unknown>(),
+    [value, setValue] = useState<Awaited<ReturnType<DaRuntime['client']['exportOperation']>>>(),
     [macosVersion, setMacosVersion] = useState(''),
     [profileUrl, setProfileUrl] = useState(''),
     op = useMutation(`configuration-export/${publication.id}/${publication.version}`)
@@ -482,7 +480,19 @@ function ConfigurationExport({ publication }: { publication: Publication }) {
             .then(setValue)
         }
       />
-      <Facts value={value} />
+      {value && (
+        <details>
+          <summary>签名配置</summary>
+          <DetailList
+            rows={[
+              ['摘要', value.digest],
+              ['签名密钥', value.keyId],
+              ['签名', value.signature],
+              ['内容', <pre>{value.payload}</pre>],
+            ]}
+          />
+        </details>
+      )}
       {publication.configuration.mac && (
         <>
           <Input
@@ -506,7 +516,107 @@ function ConfigurationExport({ publication }: { publication: Publication }) {
         读取原导出的原生模板
       </Button>
       <ReadState {...templates} />
-      <Facts value={templates.data} />
+      {templates.data && (
+        <>
+          <DetailList
+            rows={[
+              ['原操作', templates.data.operation],
+              ['模板版本', templates.data.formatVersion],
+              ['配置摘要', templates.data.digest],
+              ['原生模板摘要', templates.data.nativeDigest],
+            ]}
+          />
+          {templates.data.mac && (
+            <details>
+              <summary>macOS 配置模板</summary>
+              <pre>{templates.data.mac.mobileconfig}</pre>
+              {templates.data.mac.legacy && (
+                <pre>{JSON.stringify(templates.data.mac.legacy, null, 2)}</pre>
+              )}
+              {templates.data.mac.legacyUnavailable && (
+                <p>{templates.data.mac.legacyUnavailable}</p>
+              )}
+            </details>
+          )}
+          {templates.data.windows && (
+            <details>
+              <summary>Windows 配置模板</summary>
+              <DetailList
+                rows={[
+                  ['安装 URI', templates.data.windows.installUri],
+                  ['策略 URI', templates.data.windows.policyUri],
+                  ['策略值', templates.data.windows.policyValue],
+                  ['注册表值', templates.data.windows.registryValue],
+                  ['ADMX', <pre>{templates.data.windows.admx}</pre>],
+                  ['ADML', <pre>{templates.data.windows.adml}</pre>],
+                ]}
+              />
+            </details>
+          )}
+          <details>
+            <summary>状态映射</summary>
+            <pre>{JSON.stringify(templates.data.statusMapping, null, 2)}</pre>
+          </details>
+        </>
+      )}
     </section>
+  )
+}
+
+const accountSources = {
+  local: '本地账号',
+  active_directory: 'Active Directory',
+  entra: 'Microsoft Entra',
+}
+const loginModes = { disabled: '已停用', rss_factor: 'RSS 附加因子', whfb: 'Windows Hello 企业版' }
+const fallbackModes = { local: '本机', attempt: '尝试平台认证', require: '要求平台认证' }
+
+function PublicationDetails({ publication }: { publication: Publication }) {
+  const { configuration: config, target } = publication
+  const mac = config.mac
+  return (
+    <DetailList
+      rows={[
+        ['配置', publication.id],
+        ['版本', publication.version],
+        ['修订', publication.revision],
+        ['分配目标', target.kind === 'device' ? target.device : '租户默认'],
+        ['覆盖配置', publication.enabled ? '启用' : '禁用'],
+        ['RSS 登录集成', config.enabled ? '启用' : '禁用'],
+        ['首次关联', config.selfEnrollment ? '允许' : '禁用'],
+        [
+          '账户权限',
+          config.role === 'administrator'
+            ? '管理员'
+            : config.role === 'standard'
+              ? '普通用户'
+              : '保持已有权限',
+        ],
+        [
+          '强制管理',
+          publication.managedFields
+            .map((field) => (field === 'windows' ? 'Windows' : 'macOS'))
+            .join('、') || '无',
+        ],
+        ['Windows 登录', loginModes[config.windows.kind]],
+        [
+          'Windows 账户来源',
+          config.windows.kind === 'rss_factor'
+            ? config.windows.accounts.map((account) => accountSources[account]).join('、')
+            : undefined,
+        ],
+        [
+          'macOS 认证',
+          mac ? (mac.authentication === 'password' ? '密码' : 'Secure Enclave') : '未配置',
+        ],
+        ['密码 Provider', mac?.passwordProvider ?? undefined],
+        ['本机登录', mac ? fallbackModes[mac.login] : undefined],
+        ['解锁', mac ? fallbackModes[mac.unlock] : undefined],
+        ['FileVault', mac ? fallbackModes[mac.filevault] : undefined],
+        ['离线宽限（秒）', mac?.offlineGraceSeconds ?? undefined],
+        ['注册宽限（秒）', mac?.registrationGraceSeconds ?? undefined],
+        ['维护账号', mac?.maintenanceAccounts.join('、') || undefined],
+      ]}
+    />
   )
 }
