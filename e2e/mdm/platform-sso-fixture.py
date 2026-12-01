@@ -2,11 +2,9 @@
 import json
 import os
 from pathlib import Path
-import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from urllib.parse import urlsplit
 
@@ -15,20 +13,15 @@ BACKEND = Path.cwd()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BACKEND / 'hack'))
 from gateway_fixture import render
+from build_run import lease_fds
 
 
-def stop(child):
-    if child.poll() is None:
-        os.killpg(child.pid, signal.SIGTERM)
-        try:
-            child.wait(timeout=12)
-        except subprocess.TimeoutExpired:
-            os.killpg(child.pid, signal.SIGKILL)
-            child.wait(timeout=5)
-            raise RuntimeError('child did not terminate gracefully')
-
-
-def browser(root, coordinates):
+def browser(root, coordinates, deadline):
+    def remaining(cap):
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError('paired browser deadline')
+        return min(cap, seconds)
     origin = urlsplit(coordinates['origin'])
     upstream = urlsplit(coordinates['upstream'])
     assert origin.scheme == 'https' and origin.hostname and upstream.hostname == '127.0.0.1'
@@ -37,7 +30,7 @@ def browser(root, coordinates):
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
                     '-subj', '/CN='+origin.hostname, '-addext', 'subjectAltName=DNS:'+origin.hostname,
                     '-keyout', str(root/'server.key'), '-out', str(root/'server.crt')],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=20)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=remaining(15))
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
         port = listener.getsockname()[1]
@@ -50,16 +43,16 @@ def browser(root, coordinates):
     if os.environ.get('MDM_REACT_WEB_IMAGE'):
         from dev_environment import Environment
         environment = Environment(BACKEND, group='react-auth-browser')
-        endpoint = environment.compose('-f', str(environment.root/'web.compose.json'), 'port', 'web', '8080').strip()
+        endpoint = environment.compose('-f', str(environment.root/'web.compose.json'), 'port', 'web', '8080', timeout=remaining(10)).strip()
         location = 'proxy_pass http://'+endpoint+';'
     config = config.replace('location / { return 404; }', 'location / { '+location+' }')
     path = root/'nginx.conf'
     path.write_text(config)
-    gateway = subprocess.Popen(['nginx', '-p', str(root), '-c', str(path), '-g', 'daemon off; master_process off;'], start_new_session=True)
+    gateway = subprocess.Popen(['nginx', '-p', str(root), '-c', str(path), '-g', 'daemon off; master_process off;'])
     try:
-        deadline = time.monotonic() + 10
+        startup = time.monotonic() + remaining(10)
         while True:
-            if gateway.poll() is not None or time.monotonic() >= deadline:
+            if gateway.poll() is not None or time.monotonic() >= startup:
                 raise RuntimeError('paired gateway startup failed')
             try:
                 with socket.create_connection(('127.0.0.1', port), timeout=1):
@@ -68,29 +61,27 @@ def browser(root, coordinates):
                 time.sleep(.1)
         public = {key: coordinates[key] for key in ('origin', 'tenant', 'bindingId')}
         subprocess.run(['node', str(WEB/'e2e/mdm/platform-sso-browser.mjs')], cwd=WEB,
-                       input=json.dumps(dict(public, port=port)), text=True, check=True, timeout=65)
+                       input=json.dumps(dict(public, port=port)), text=True, check=True, timeout=remaining(60))
     finally:
-        stop(gateway)
+        gateway.terminate()
+        try:
+            gateway.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            gateway.kill()
+            gateway.wait(timeout=2)
+            raise RuntimeError('paired gateway required a forced shutdown')
 
 
-def interrupted(*_):
-    raise InterruptedError()
-
-
-def main():
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGINT, interrupted)
-    with tempfile.TemporaryDirectory(prefix='rss-psso-', dir='/tmp') as directory, socket.socket(socket.AF_UNIX) as server:
-        root = Path(directory)
+def main(root):
+    with socket.socket(socket.AF_UNIX) as server:
         path = root/'host.sock'
         server.bind(str(path))
         server.listen(1)
         server.settimeout(1)
-        host = subprocess.Popen(['make', 't2', 'MODULE=registration.device_access'], cwd=BACKEND,
-                                env={**os.environ,'MDM_T2_PLATFORM_BROWSER_SOCKET':str(path)}, start_new_session=True)
-        try:
-            deadline = time.monotonic() + 2400
-            while host.poll() is None and time.monotonic() < deadline:
+        # The outer build runner owns the process group, checkout lease and cancellation.
+        with subprocess.Popen([sys.executable, 'hack/t2.py', '--module', 'registration.device_access'], cwd=BACKEND,
+                              env={**os.environ, 'MDM_T2_PLATFORM_BROWSER_SOCKET': str(path)}, pass_fds=lease_fds()) as host:
+            while host.poll() is None:
                 try:
                     peer, _ = server.accept()
                     break
@@ -99,21 +90,19 @@ def main():
             else:
                 raise RuntimeError('installed MDM fixture did not publish its browser coordinates')
             with peer:
-                peer.settimeout(80)
+                deadline = time.monotonic() + 80
+                peer.settimeout(5)
                 with peer.makefile('rb') as stream:
                     coordinates = json.load(stream)
                 try:
-                    browser(root, coordinates)
+                    browser(root, coordinates, deadline)
                 except Exception:
                     peer.sendall(bytes([0]))
-                    host.wait(timeout=60)
                     raise
                 peer.sendall(bytes([1]))
-            if host.wait(timeout=300):
+            if host.wait():
                 raise RuntimeError('installed MDM fixture failed after Chromium')
-        finally:
-            stop(host)
 
 
 if __name__ == '__main__':
-    main()
+    main(Path(sys.argv[1]))

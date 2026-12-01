@@ -27,7 +27,11 @@ try {
     page.getByRole('button', { name: '使用本机 SSO 登录' }).click(),
   ])
   assert.equal(begin.status(), 200)
-  assert.deepEqual(begin.request().postDataJSON(), { bindingId })
+  const input = begin.request().postDataJSON()
+  assert.ok(
+    Object.keys(input).length === 1 && input.bindingId === bindingId,
+    'unexpected begin body',
+  )
   const challenge = await begin.json()
   assert.ok(challenge.id && challenge.nonce && challenge.expiresAt * 1000 > Date.now())
   assert.equal(challenge.audience, origin + '/login')
@@ -40,14 +44,28 @@ try {
     'unexpected completion body',
   )
   assert.equal(complete.status(), 401)
-  assert.deepEqual(await complete.json(), { code: 'invalid_identity' })
+  const failure = await complete.json()
+  assert.ok(
+    Object.keys(failure).length === 1 && failure.code === 'invalid_identity',
+    'unexpected rejection',
+  )
   const cookies = await context.cookies(origin)
   const challengeCookie = cookies.find((c) => c.name === '__Host-rss-psso')
   assert.ok(
     challengeCookie?.httpOnly && challengeCookie.secure && challengeCookie.sameSite === 'Strict',
   )
   assert.ok(!cookies.some((c) => c.name === '__Host-identity-session'))
-  await page.getByRole('alert').waitFor()
+  const cookiesSent = await complete.request().headerValue('cookie')
+  assert.ok(
+    cookiesSent
+      ?.split(';')
+      .some((part) => part.trim() === '__Host-rss-psso=' + challengeCookie.value),
+    'challenge Cookie missing from completion',
+  )
+  await page
+    .getByRole('alert')
+    .getByText(/请检查已注册的扩展和用户绑定/)
+    .waitFor()
   assert.equal(await page.evaluate(async (url) => (await fetch(url)).status, session), 401)
   assert.equal(page.url(), login)
   assert.deepEqual(requests, ['begin', 'complete'])

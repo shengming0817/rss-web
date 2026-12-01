@@ -3,12 +3,14 @@ import { executeBounded } from '../identity/process.mjs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import process from 'node:process'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import assert from 'node:assert/strict'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..'),
   backend = process.env.MDM_REACT_BACKEND
 assert.ok(backend, 'MDM_REACT_BACKEND must point to an rss-mdm checkout')
 process.env.MDM_REACT_BACKEND = resolve(backend)
 let active,
+  pairedDirectory,
   interrupted = false,
   backendStarted = false,
   phase = 'build'
@@ -24,7 +26,7 @@ async function run(command, args, cwd, timeoutMs) {
     env: process.env,
     timeoutMs,
     // Let build_run finish its own five-second process-group cancellation first.
-    graceMs: phase === 'platform-sso' ? 30000 : phase === 'backend' ? 10000 : 5000,
+    graceMs: phase === 'cleanup' ? 5000 : 10000,
     stdio: ['ignore', 'inherit', 'inherit'],
     onChild: (_child, terminate) => {
       active = terminate
@@ -49,9 +51,16 @@ try {
     3600000,
   )
   phase = 'platform-sso'
+  pairedDirectory = mkdtempSync('/tmp/rss-psso-')
   await run(
     'python3',
-    [resolve(root, 'e2e/mdm/platform-sso-fixture.py')],
+    [
+      'hack/build_run.py',
+      '--',
+      'python3',
+      resolve(root, 'e2e/mdm/platform-sso-fixture.py'),
+      pairedDirectory,
+    ],
     resolve(backend),
     3000000,
   )
@@ -63,32 +72,44 @@ try {
     // The old build runner has closed before a fresh lease owns reset. Its 5-second
     // cancellation window cannot kill this separately bounded cleanup invocation.
     phase = 'cleanup'
-    try {
-      await run(
-        'python3',
-        [
-          'hack/build_run.py',
-          '--',
+    const groups = ['react-auth-browser']
+    // The socket exists only after this invocation acquired the paired checkout lease.
+    if (
+      pairedDirectory &&
+      existsSync(resolve(pairedDirectory, 'host.sock')) &&
+      existsSync(resolve(backend, 'artifacts/dev-environment/da-embedded-t2'))
+    )
+      groups.push('da-embedded-t2')
+    for (const group of groups) {
+      try {
+        await run(
           'python3',
-          'hack/dev_environment.py',
-          'reset',
-          '--group',
-          'react-auth-browser',
-        ],
-        resolve(backend),
-        180000,
-      )
-      console.log(JSON.stringify({ phase, result: 'passed' }))
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          phase,
-          result: 'failed',
-          classification: error.message,
-          recoveryDirectory: resolve(backend, 'artifacts/dev-environment', 'react-auth-browser'),
-        }),
-      )
-      process.exitCode = 1
+          [
+            'hack/build_run.py',
+            '--',
+            'python3',
+            'hack/dev_environment.py',
+            'reset',
+            '--group',
+            group,
+          ],
+          resolve(backend),
+          180000,
+        )
+        console.log(JSON.stringify({ phase, group, result: 'passed' }))
+      } catch (error) {
+        console.error(
+          JSON.stringify({
+            phase,
+            group,
+            result: 'failed',
+            classification: error.message,
+            recoveryDirectory: resolve(backend, 'artifacts/dev-environment', group),
+          }),
+        )
+        process.exitCode = 1
+      }
     }
+    if (pairedDirectory) rmSync(pairedDirectory, { force: true, recursive: true })
   }
 }
