@@ -139,7 +139,7 @@ it('keeps protected reads on the fixed DA contract and forwards cancellation wit
     () => c.configurations({ limit: 100 }, signal),
     () => c.configuration(id, signal),
     () => c.configurationVersions(id, null, signal),
-    () => c.configurationOperation(id, signal),
+    () => c.configurationOperation(id, { object: id, version: id, revision: 1 }, signal),
     () => c.configurationDiagnostics(device, signal),
     () => c.inventory(device, signal),
     () => c.status(device, signal),
@@ -156,7 +156,7 @@ it('keeps protected reads on the fixed DA contract and forwards cancellation wit
     () => c.credentialOperation(device, id, signal),
     () => c.enterprise({ limit: 100 }, signal),
     () => c.enterpriseDetail('rp:app', signal),
-    () => c.applicationOperation(id, signal),
+    () => c.applicationOperation(id, { object: 'app', revision: 1 }, signal),
     () => c.exportOperation(id, signal),
     () => c.templates(id, { macosVersion: '15.0' }, signal),
   ]
@@ -220,14 +220,25 @@ it('checks original object and intent before accepting successful binding/public
   await expect(
     fixture({ ...publication.publication, version: device }).client.publish(publication, signal),
   ).rejects.toThrow('Mismatched')
-  expect(
-    await fixture({
-      operationId: id,
-      applicationId: 'app',
-      revision: 1,
-      enabled: false,
-    }).client.applicationOperation(id, signal),
-  ).toMatchObject({ operationId: id })
+  const applicationReceipt = { operationId: id, applicationId: 'app', revision: 1, enabled: false }
+  const applicationCoordinates = { object: applicationReceipt.applicationId, revision: 1 }
+  await expect(
+    fixture(applicationReceipt).client.applicationOperation(id, applicationCoordinates, signal),
+  ).resolves.toEqual(applicationReceipt)
+  await expect(
+    fixture({ ...applicationReceipt, revision: 2 }).client.applicationOperation(
+      id,
+      applicationCoordinates,
+      signal,
+    ),
+  ).rejects.toThrow('Mismatched')
+  await expect(
+    fixture({ ...publication.publication, version: device }).client.configurationOperation(
+      id,
+      { object: id, version: id, revision: publication.publication.revision },
+      signal,
+    ),
+  ).rejects.toThrow('Mismatched')
   const record = {
     id: 'rp:app',
     kind: 'relying_party',
@@ -325,7 +336,13 @@ it('normalizes UUID request and receipt coordinates without changing freeform RP
     operationId: lower,
     publication: expected,
   })
-  expect(await f.client.configurationOperation(upper, signal)).toEqual(expected)
+  expect(
+    await f.client.configurationOperation(
+      upper,
+      { object: lower, version: lower, revision: expected.revision },
+      signal,
+    ),
+  ).toEqual(expected)
   expect(f.request.mock.calls[1]?.[0].pathParams?.['id']).toBe(lower)
   const record = {
     kind: 'relying_party',

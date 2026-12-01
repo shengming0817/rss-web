@@ -47,57 +47,5 @@ export function needsProof(e: unknown): boolean {
 export function utc(v: number | null) {
   return v === null
     ? '未观察'
-    : new Date(v * 1000).toISOString().replace('T', ' ').replace('.000Z', ' UTC')
-}
-export function label(v: string | null) {
-  if (v === null) return '未观察'
-  const labels: Record<string, string> = {
-    unknown: '未知',
-    unobserved: '尚无当前观察',
-    historical: '历史注册',
-    current: '当前注册',
-    trusted: '已验证部署',
-    untrusted: '未受信部署',
-    conflict: '证据冲突',
-    incomplete: '尚未就绪',
-    recovering: '恢复中',
-    ready: '可用',
-    awaiting_export: '等待签名导出',
-    offline_pending: '离线待应用',
-    received: '已接收',
-    verified_applied: '已验证应用',
-    pending_application: '待设备应用',
-    reconciling: '核对中',
-    superseded: '已替代',
-    unchanged: '未发生变更',
-    retired: '已退休',
-    pending: '等待',
-    accepted: '已受理',
-    completed: '操作已完成',
-    active: '活跃',
-    revoked: '已撤销',
-    applied: '已应用',
-    unbound: '已解除',
-    present: '已观察具备',
-    absent: '已观察不具备',
-    needs_administrator: '需要本机管理员',
-    synced: '已同步',
-    local_only: '仅本机',
-    verified: '已核验',
-    unverified: '待核验',
-    draft: '草稿',
-    published: '已发布',
-    standard: '普通用户',
-    administrator: '管理员',
-    preserve: '保持已有权限',
-    native_key: '平台密钥',
-    password: '密码',
-    windows: 'Windows',
-    macos: 'macOS',
-    failed: '失败',
-    registered: '已注册',
-    cancelled: '已取消',
-    expired: '已过期',
-  }
-  return labels[v] ?? v
+    : (new Date(v * 1000).toJSON()?.replace('T', ' ').replace('.000Z', ' UTC') ?? '时间无效')
 }

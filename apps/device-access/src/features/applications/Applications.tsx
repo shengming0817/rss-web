@@ -2,11 +2,11 @@ import { canonicalEnterprise } from '@rss/device-access/model'
 import { useState } from 'react'
 import { Button, Form, Input, Modal, Select, Space, Switch } from 'antd'
 import type { EnterpriseChange, EnterpriseDetail } from '@rss/device-access/model'
-import { useDa } from '../../context'
+import { useDa, type DaRuntime } from '../../context'
 import { useRead } from '../../services/read'
 import { useMutation } from '../../services/mutation'
-import { Catalog, Facts, PurposeProof, UnresolvedOperations } from '../../ui/management'
-import { ReadState, WriteStatus } from '../../ui/common'
+import { Catalog, PurposeProof, UnresolvedOperations } from '../../ui/management'
+import { DetailList, ReadState, WriteStatus } from '../../ui/common'
 export function Applications() {
   const r = useDa(),
     [selected, setSelected] = useState<string | null>(null),
@@ -79,7 +79,8 @@ function EnterpriseEditor({
   const r = useDa(),
     [known, setKnown] = useState(initial),
     [observed, setObserved] = useState<EnterpriseDetail>(),
-    [recovered, setRecovered] = useState<unknown>(),
+    [recovered, setRecovered] =
+      useState<Awaited<ReturnType<DaRuntime['client']['applicationOperation']>>>(),
     [pending, setPending] = useState<EnterpriseChange | null>(null),
     [form] = Form.useForm<Values>(),
     kind = Form.useWatch('kind', form),
@@ -178,12 +179,7 @@ function EnterpriseEditor({
     const expected = op.state.receipt
     if (expected?.kind !== 'application') return
     const value = await op.query(
-      async (id, signal) => {
-        const receipt = await r.client.applicationOperation(id, signal)
-        if (receipt.applicationId !== expected.object || receipt.revision !== expected.revision)
-          throw new Error('Wrong original application')
-        return receipt
-      },
+      (id, signal) => r.client.applicationOperation(id, expected, signal),
       () => true,
     )
     if (value) {
@@ -194,7 +190,7 @@ function EnterpriseEditor({
   }
   return (
     <Modal open title="企业配置" footer={null} onCancel={close} destroyOnHidden>
-      <Facts value={known} />
+      {known && <EnterpriseDetails detail={known} />}
       {initial?.kind !== 'windows_key' && (
         <>
           <Form
@@ -305,7 +301,13 @@ function EnterpriseEditor({
           />
           {recovered && (
             <>
-              <Facts value={recovered} />
+              <DetailList
+                rows={[
+                  ['应用', recovered.applicationId],
+                  ['已受理修订', recovered.revision],
+                  ['接入', recovered.enabled ? '已启用' : '已停用'],
+                ]}
+              />
               <Button onClick={close}>原操作已确认，返回目录</Button>
             </>
           )}
@@ -316,9 +318,64 @@ function EnterpriseEditor({
           {pending?.configuration.kind === 'subject' && op.state.state === 'unknown' && (
             <p>此宿主没有账户映射原回执查询；当前值不能证明原请求结果。</p>
           )}
-          <Facts value={observed} />
+          {observed && <EnterpriseDetails detail={observed} />}
         </>
       )}
     </Modal>
+  )
+}
+
+function EnterpriseDetails({ detail }: { detail: EnterpriseDetail }) {
+  if (detail.kind === 'relying_party') {
+    const rp = detail.value
+    return (
+      <DetailList
+        rows={[
+          ['应用', rp.id],
+          ['修订', rp.revision],
+          ['接入', rp.enabled ? '已启用' : '已停用'],
+          ['回调地址', rp.callback],
+          [
+            '证明类型',
+            rp.capabilities
+              .map((kind) => (kind === 'native_key' ? '平台密钥' : '密码'))
+              .join('、') || null,
+          ],
+          ['接入目标指纹', rp.targetFingerprint],
+        ]}
+      />
+    )
+  }
+  if (detail.kind === 'subject') {
+    const mapping = detail.value
+    return (
+      <DetailList
+        rows={[
+          ['修订', mapping.revision],
+          ['映射', mapping.enabled ? '已启用' : '已停用'],
+          ['身份提供方', mapping.provider],
+          ['上游主体', mapping.subject],
+          ['账号', mapping.username],
+          ['实例', mapping.person.instance],
+          ['主体', mapping.person.principal],
+        ]}
+      />
+    )
+  }
+  const key = detail.value
+  return (
+    <DetailList
+      rows={[
+        ['密钥标识', key.id],
+        ['版本', key.version],
+        ['绑定', key.bindingId],
+        ['绑定修订', key.bindingRevision],
+        ['绑定代际', key.bindingGeneration],
+        ['因子代际', key.factorGeneration],
+        ['主体', key.person.principal],
+        ['实例', key.person.instance],
+        ['更新操作', key.renewedBy],
+      ]}
+    />
   )
 }

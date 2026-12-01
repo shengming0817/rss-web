@@ -6,8 +6,8 @@ import type { Challenge } from '@rss/device-access/client'
 import { useDa, identityKey } from '../context'
 import { useDirectory } from '../services/directory'
 import { useMutation, useWrites } from '../services/mutation'
-import { errorMessage, label } from '../services/status'
-import { DirectoryControls, ReadState, WriteStatus } from './common'
+import { errorMessage } from '../services/status'
+import { DetailList, DirectoryControls, ReadState, WriteStatus } from './common'
 export function Catalog({
   columns,
   load,
@@ -37,35 +37,6 @@ export function Catalog({
       {directory.data && <p role="status">当前页 {directory.data.items.length} 条</p>}
     </section>
   )
-}
-/** Public diagnostics only; secrets are displayed exclusively by the disclosure component. */
-export function Facts({ value }: { value: unknown }) {
-  if (value === undefined) return null
-  if (value === null) return <span>尚无当前观察</span>
-  if (Array.isArray(value))
-    return (
-      <ul>
-        {value.map((item, i) => (
-          <li key={i}>
-            <Facts value={item} />
-          </li>
-        ))}
-      </ul>
-    )
-  if (typeof value === 'object')
-    return (
-      <dl className="device-facts">
-        {Object.entries(value).map(([key, item]) => (
-          <div key={key}>
-            <dt>{key}</dt>
-            <dd>
-              <Facts value={item} />
-            </dd>
-          </div>
-        ))}
-      </dl>
-    )
-  return <span>{typeof value === 'boolean' ? (value ? '是' : '否') : label(String(value))}</span>
 }
 export function PurposeProof({
   mutation,
@@ -208,22 +179,10 @@ function UnresolvedOperation({ scope }: { scope: string }) {
   async function recover() {
     await op.query(
       async (id, signal) => {
-        if (expected?.kind === 'publication') {
-          const value = await r.client.configurationOperation(id, signal)
-          if (
-            value.id !== expected.object ||
-            value.version !== expected.version ||
-            value.revision !== expected.revision
-          )
-            throw new Error('Wrong original publication')
-          return value
-        }
-        if (expected?.kind === 'application') {
-          const value = await r.client.applicationOperation(id, signal)
-          if (value.applicationId !== expected.object || value.revision !== expected.revision)
-            throw new Error('Wrong original application')
-          return value
-        }
+        if (expected?.kind === 'publication')
+          return r.client.configurationOperation(id, expected, signal)
+        if (expected?.kind === 'application')
+          return r.client.applicationOperation(id, expected, signal)
         return null
       },
       () => true,
@@ -232,7 +191,16 @@ function UnresolvedOperation({ scope }: { scope: string }) {
   return (
     <article>
       <p>对象：{op.state.object ?? scope}</p>
-      <Facts value={expected} />
+      {(expected?.kind === 'publication' ||
+        expected?.kind === 'application' ||
+        expected?.kind === 'enterprise') && (
+        <DetailList
+          rows={[
+            ['修订', expected.revision],
+            ['配置版本', expected.kind === 'publication' ? expected.version : undefined],
+          ]}
+        />
+      )}
       <WriteStatus
         state={op.state}
         {...(expected?.kind === 'publication' || expected?.kind === 'application'

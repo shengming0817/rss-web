@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { decodeMdmError } from '@rss/api/mdm'
 import { createSession, type AuthPort } from '@rss/auth-core'
 import type { Challenge } from '@rss/device-access/client'
-import { CapabilityUnavailable, WriteNotDispatched } from '@rss/device-access/model'
+import { CapabilityUnavailable, WriteNotDispatched, type Binding } from '@rss/device-access/model'
 import { DaContext, type DaRuntime } from '../context'
 import { Presentation } from '@rss/core'
 import { MemoryRouter } from 'react-router-dom'
@@ -15,8 +15,40 @@ import { PurposeProof } from '../ui/management'
 import { useRead } from './read'
 import { useMutation } from './mutation'
 import { useDirectory } from './directory'
-import { errorMessage, label, needsProof, uncertain, utc } from './status'
+import { errorMessage, needsProof, uncertain, utc } from './status'
 const id = '11111111-1111-4111-8111-111111111111'
+const testAccount = {
+  platform: 'windows',
+  sid: 'S-1-5-21-1',
+  authority: { kind: 'local' },
+} as const
+const testBinding: Binding = {
+  id,
+  device: id,
+  operationId: id,
+  revision: 1,
+  instance: id,
+  principal: id,
+  policy: id,
+  policyVersion: id,
+  bindingGeneration: 2,
+  factorGeneration: 1,
+  account: testAccount,
+  accountIntent: { kind: 'existing', account: testAccount },
+  accountDisposition: 'keep',
+  createdByRss: false,
+  desired: {
+    enabled: false,
+    selfEnrollment: false,
+    windows: { kind: 'disabled' },
+    mac: null,
+    role: null,
+  },
+  receivedRevision: null,
+  appliedRevision: null,
+  serverState: 'active',
+  effect: null,
+}
 let host: HTMLDivElement, root: Root, runtime: DaRuntime
 beforeEach(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -250,9 +282,6 @@ it('presents closed errors and distinguishes unknown delivery from a ceremony no
   expect(errorMessage(new CapabilityUnavailable('webauthn'))).toContain('不支持')
   expect(utc(null)).toBe('未观察')
   expect(utc(1)).toContain('1970')
-  expect(label('offline_pending')).toBe('离线待应用')
-  expect(label(null)).toBe('未观察')
-  expect(label('new-reason')).toBe('new-reason')
 })
 it('retains exact receipt coordinates without retaining a request body or secrets after remount', async () => {
   let op!: ReturnType<typeof useMutation>
@@ -386,11 +415,7 @@ it.each(['accepted', 'pending_application', 'unchanged'] as const)(
     )
     runtime.client = {
       materials: async () => ({ items: [], nextCursor: null }),
-      binding: async () => ({
-        id,
-        bindingGeneration: 2,
-        account: { platform: 'windows', sid: 'S-1-5-21-1' },
-      }),
+      binding: async () => testBinding,
       publishCredentialPolicy,
       credentialPolicy: async () => policy,
       requestCredential,
@@ -537,9 +562,11 @@ it('settles offboarding by the exact target phases and requires explicit reconci
   const offboardingIdentity = vi.fn(async () => ({ operation }))
   runtime.client = {
     bindings: async () => ({ items: [], nextCursor: null }),
-    bindingOperation: async () => ({ serverState: 'revoked' }),
+    bindingOperation: async () => ({ ...testBinding, serverState: 'revoked' }),
     execution: async () => null,
     offboarding: async () => ({
+      complete: false,
+      devices: [],
       operation: {
         ...operation,
         idp: [{ id: target, account: accountPhase, sessions: 'pending' }],

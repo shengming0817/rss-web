@@ -1,7 +1,19 @@
-import { Alert, Button, Spin } from 'antd'
+import { Alert, Button, Descriptions, Spin } from 'antd'
+import type { ReactNode } from 'react'
 import { QueryControls } from '@rss/core'
 import type { useDirectory } from '../services/directory'
 import type { WriteState } from '../context'
+export function DetailList({ rows }: { rows: readonly (readonly [string, ReactNode])[] }) {
+  return (
+    <Descriptions
+      size="small"
+      column={1}
+      items={rows
+        .filter(([, value]) => value !== undefined)
+        .map(([label, value]) => ({ key: label, label, children: value ?? '尚无当前观察' }))}
+    />
+  )
+}
 export function ReadState({
   busy,
   error,
