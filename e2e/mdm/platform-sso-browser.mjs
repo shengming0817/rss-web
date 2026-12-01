@@ -5,10 +5,14 @@ import { chromium } from 'playwright'
 const { origin, tenant, bindingId, port } = JSON.parse(readFileSync(0, 'utf8'))
 const host = new URL(origin).hostname
 const browser = await chromium.launch({
-  args: ['--no-proxy-server', '--host-resolver-rules=MAP ' + host + ' 127.0.0.1:' + port],
+  args: ['--host-resolver-rules=MAP ' + host + ' 127.0.0.1:' + port],
 })
 try {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true })
+  const context = await browser.newContext({
+    ignoreHTTPSErrors: true,
+    // Route only the installed host directly, even when the OS configures a proxy.
+    proxy: { server: 'http://127.0.0.1:9', bypass: host },
+  })
   const page = await context.newPage()
   page.setDefaultTimeout(12000)
   const base = origin + '/api/v1/apple/platform-sso/' + tenant + '/browser/'
