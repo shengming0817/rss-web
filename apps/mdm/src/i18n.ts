@@ -60,6 +60,7 @@ const zh = {
   retry: '重新读取会话',
   unavailableHint: '连接或会话结果未确认。请重新读取后再操作。',
   invalidated: '会话已过期或失效，请重新登录。',
+  nativeUnconfirmed: '本机登录未确认。请使用密码或此页提供的其他登录方式重新登录。',
   unknown: '操作结果未确认。请读取当前状态，勿重复提交。',
   rejected: '请求未完成，请检查账户、权限或当前状态。',
   invalid_credential: '账户或密码不正确。',
@@ -171,6 +172,8 @@ const en: Messages = {
   unavailableHint:
     'The connection or session result is unconfirmed. Read the session before continuing.',
   invalidated: 'Your session expired or was invalidated. Sign in again.',
+  nativeUnconfirmed:
+    'Native sign-in could not be confirmed. Sign in with your password or another method offered on this page.',
   unknown: 'The operation result is unconfirmed. Read current state before submitting again.',
   rejected: 'The request was not completed. Check your account, permissions and current state.',
   invalid_credential: 'Incorrect account or password.',

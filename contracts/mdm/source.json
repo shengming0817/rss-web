@@ -1,6 +1,6 @@
 {
   "repository": "https://dev.azure.com/shengming0923/rss/_git/rss-mdm",
-  "revision": "ddcdfad1f15007672802177bf3e77e23315bdf2a",
+  "revision": "e81fc9999e58fd57fe80a9d8dd697e288fb9afc3",
   "generator": "cargo run --quiet --locked -p rss-mdm-app --bin rss-mdm -- http-contract",
-  "sha256": "d827f8ac19b6dd70847b88aadcbdd8a2d83a3d211e1c291e67000d300e636d3e"
+  "sha256": "76416457fce231697087a2108d1329f733f816c79dc532a1733e56c55f68177a"
 }

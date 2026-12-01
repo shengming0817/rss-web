@@ -76,6 +76,14 @@ try {
   )
   assert.equal(page.url(), login)
   assert.deepEqual(requests, ['begin', 'complete'])
+  // A transport failure during native proof collection must leave a usable login page.
+  await page.route(base + 'complete', (route) => route.abort('failed'))
+  await page.getByRole('button', { name: '使用本机 SSO 登录' }).click()
+  await page
+    .getByRole('alert')
+    .getByText(/本机登录未确认。请使用密码/)
+    .waitFor()
+  assert.equal(page.url(), login)
   console.log(
     'Platform SSO: enrolled binding reached begin (200), empty native proof rejected (401 invalid_identity)',
   )

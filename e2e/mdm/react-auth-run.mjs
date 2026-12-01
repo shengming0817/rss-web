@@ -1,6 +1,6 @@
 // Build this checkout, then consume a disposable real backend through HTTPS Chromium.
 import { executeBounded } from '../identity/process.mjs'
-import { resolve, dirname } from 'node:path'
+import { resolve, dirname, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import process from 'node:process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -73,13 +73,11 @@ try {
     // cancellation window cannot kill this separately bounded cleanup invocation.
     phase = 'cleanup'
     const groups = ['react-auth-browser']
-    // The socket exists only after this invocation acquired the paired checkout lease.
-    if (
-      pairedDirectory &&
-      existsSync(resolve(pairedDirectory, 'host.sock')) &&
-      existsSync(resolve(backend, 'artifacts/dev-environment/da-embedded-t2'))
-    )
-      groups.push('da-embedded-t2')
+    if (pairedDirectory && existsSync(resolve(pairedDirectory, 'host.sock'))) {
+      const prefix = 'browser-' + basename(pairedDirectory).toLowerCase()
+      for (const group of [prefix + '-installed', prefix])
+        if (existsSync(resolve(backend, 'artifacts/dev-environment', group))) groups.push(group)
+    }
     for (const group of groups) {
       try {
         await run(

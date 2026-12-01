@@ -78,8 +78,10 @@ def main(root):
         server.bind(str(path))
         server.listen(1)
         server.settimeout(1)
+        report = BACKEND/'artifacts/platform-browser-t2'/root.name
+        print('Platform SSO T2 report: '+str(report), flush=True)
         # The outer build runner owns the process group, checkout lease and cancellation.
-        with subprocess.Popen([sys.executable, 'hack/t2.py', '--module', 'registration.device_access'], cwd=BACKEND,
+        with subprocess.Popen([sys.executable, 'hack/t2.py', '--module', 'registration.device_access', '--output', str(report)], cwd=BACKEND,
                               env={**os.environ, 'MDM_T2_PLATFORM_BROWSER_SOCKET': str(path)}, pass_fds=lease_fds()) as host:
             while host.poll() is None:
                 try:

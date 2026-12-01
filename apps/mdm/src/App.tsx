@@ -74,7 +74,7 @@ function useOperation(locale: Locale) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const t = messages(locale)
-  async function run(work: () => Promise<unknown>) {
+  async function run(work: () => Promise<unknown>, fallback: string = t.unknown) {
     if (busy) return
     setBusy(true)
     setError('')
@@ -88,7 +88,7 @@ function useOperation(locale: Locale) {
         typeof failure.code === 'string'
           ? failure.code
           : ''
-      setError(Object.hasOwn(t, code) ? t[code as MessageKey] : t.unknown)
+      setError(Object.hasOwn(t, code) ? t[code as MessageKey] : fallback)
     } finally {
       setBusy(false)
     }
@@ -213,7 +213,7 @@ function Login({ runtime, locale }: Ui) {
             runtime={runtime}
             locale={locale}
             busy={operation.busy}
-            run={operation.run}
+            run={(work) => operation.run(work, t.nativeUnconfirmed)}
           />
         )}
         <a className="tenant-switch" href={runtime.management ? '/' : '/platform'}>

@@ -460,9 +460,13 @@ it('preserves coordinates without claiming identity confirmation when its check 
 })
 
 const nativeResult = { sessionId, principalId: principal }
-const nativeChallenge = (complete = async () => nativeResult) => ({
+const nativeChallenge = (
+  complete = async () => nativeResult,
+  confirm: (result: typeof nativeResult) => Promise<void> = async () => undefined,
+) => ({
   expiresAt: Math.floor(Date.now() / 1000) + 120,
   complete,
+  confirm,
 })
 
 it('admits the live Cookie and host context for the exact native session and principal', async () => {
@@ -524,16 +528,18 @@ it.each(['abort', 'pagehide', 'unknown', 'session', 'principal', 'read-cancel'] 
         await read.promise
         return envelope()
       })
-    const complete = vi.fn(async () => {
+    const complete = vi.fn(async () => ({
+      sessionId: cause === 'session' ? other : sessionId,
+      principalId: cause === 'principal' ? other : principal,
+    }))
+    const confirm = vi.fn(async () => {
       entered.resolve()
       await wait.promise
-      if (cause === 'unknown') throw Error('unknown completion')
-      return {
-        sessionId: cause === 'session' ? other : sessionId,
-        principalId: cause === 'principal' ? other : principal,
-      }
+      if (cause === 'unknown') throw Error('unknown confirmation')
     })
-    const request = owner.loginExternal(tenant, abort.signal, async () => nativeChallenge(complete))
+    const request = owner.loginExternal(tenant, abort.signal, async () =>
+      nativeChallenge(complete, confirm),
+    )
     await entered.promise
     const rejection = expect(request).rejects.toThrow()
     if (cause === 'pagehide') owner.pauseRevalidation()
@@ -561,7 +567,7 @@ it('recovers only predecessor CSRF for an explicit SSO start and cancels a stale
   const { owner, port } = fixture()
   await expect(
     owner.loginExternal(tenant, new AbortController().signal, async () =>
-      nativeChallenge(async () => {
+      nativeChallenge(undefined, async () => {
         throw Error('unknown')
       }),
     ),
@@ -586,4 +592,24 @@ it('recovers only predecessor CSRF for an explicit SSO start and cancels a stale
   vi.mocked(port.check).mockRejectedValueOnce('401')
   await owner.login(other, 'user', 'fresh')
   expect(port.login).toHaveBeenCalledWith(other, 'user', 'fresh', undefined)
+})
+
+it('never activates a native proposal after the original page leaves', async () => {
+  const { owner, port } = fixture()
+  const entered = deferred<void>(),
+    proof = deferred<typeof nativeResult>()
+  const confirm = vi.fn()
+  const login = owner.loginExternal(tenant, new AbortController().signal, async () =>
+    nativeChallenge(async () => {
+      entered.resolve()
+      return proof.promise
+    }, confirm),
+  )
+  await entered.promise
+  owner.pauseRevalidation()
+  const rejected = expect(login).rejects.toThrow()
+  proof.resolve(nativeResult)
+  await rejected
+  expect(confirm).not.toHaveBeenCalled()
+  expect(port.context).not.toHaveBeenCalled()
 })

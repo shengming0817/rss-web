@@ -432,6 +432,7 @@ export function createSession(
       begin: () => Promise<{
         expiresAt: number
         complete(): Promise<{ sessionId: string; principalId: string }>
+        confirm(result: { sessionId: string; principalId: string }): Promise<void>
       }>,
     ) {
       const boundPage = page,
@@ -452,8 +453,10 @@ export function createSession(
           current()
           if (challenge.expiresAt * 1000 <= now())
             throw new Error('Authentication challenge expired')
-          unconfirmedCookie = true
           const result = await challenge.complete()
+          current()
+          unconfirmedCookie = true
+          await challenge.confirm(result)
           current()
           const envelope = await port.check(tenant, signal)
           current()

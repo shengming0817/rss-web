@@ -178,11 +178,18 @@ it('dispatches a single generated native completion with only the public challen
             expiresAt: Math.floor(Date.now() / 1000) + 120,
             audience: 'https://mdm.example.test/login',
           }
-        : {
-            session: { id, issuedAt: 1, idleExpiresAt: 9999999999, absoluteExpiresAt: 9999999999 },
-            identity: { principalId: other, hasLocalPassword: false },
-            csrfToken: 'a'.repeat(64),
-          },
+        : o.path.endsWith('/complete')
+          ? { sessionId: id, principalId: other }
+          : {
+              session: {
+                id,
+                issuedAt: 1,
+                idleExpiresAt: 9999999999,
+                absoluteExpiresAt: 9999999999,
+              },
+              identity: { principalId: other, hasLocalPassword: false },
+              csrfToken: 'a'.repeat(64),
+            },
     ),
   )
   const challenge = await beginPlatformSso(
@@ -198,10 +205,17 @@ it('dispatches a single generated native completion with only the public challen
     body: { bindingId: other },
     signal,
   })
-  await expect(challenge.complete()).resolves.toEqual({ sessionId: id, principalId: other })
+  const coordinates = await challenge.complete()
+  expect(coordinates).toEqual({ sessionId: id, principalId: other })
   expect(request.mock.calls[1]?.[0]).toMatchObject({
     path: '/api/v1/apple/platform-sso/{tenant}/browser/complete',
     pathParams: { tenant: id },
     body: { challengeId: id, nonce: 'nonce', proof: '' },
+  })
+  await challenge.confirm(coordinates)
+  expect(request.mock.calls[2]?.[0]).toMatchObject({
+    path: '/api/v1/apple/platform-sso/{tenant}/browser/confirm',
+    pathParams: { tenant: id },
+    body: coordinates,
   })
 })
