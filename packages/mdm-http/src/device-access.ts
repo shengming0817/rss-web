@@ -297,3 +297,29 @@ export function createDeviceAccessAdapter(
       ),
   }
 }
+
+/** The native extension supplies the proof at the final request. */
+export async function beginPlatformSso(
+  transport: HttpTransport,
+  tenant: string,
+  bindingId: string,
+  signal: AbortSignal,
+) {
+  const pathParams = { tenant }
+  const challenge = await api.postApiV1ApplePlatformSsoByTenantBrowserBegin(transport, {
+    pathParams,
+    body: { bindingId: uuid(bindingId) },
+    signal,
+  })
+  return {
+    expiresAt: challenge.expiresAt,
+    async complete() {
+      // Let a dispatched Cookie write settle before the owner starts an explicit replacement.
+      const value = await api.postApiV1ApplePlatformSsoByTenantBrowserComplete(transport, {
+        pathParams,
+        body: { challengeId: challenge.id, nonce: challenge.nonce, proof: '' },
+      })
+      return { sessionId: value.session.id, principalId: value.identity.principalId }
+    },
+  }
+}

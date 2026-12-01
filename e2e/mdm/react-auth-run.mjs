@@ -24,7 +24,7 @@ async function run(command, args, cwd, timeoutMs) {
     env: process.env,
     timeoutMs,
     // Let build_run finish its own five-second process-group cancellation first.
-    graceMs: phase === 'backend' ? 10000 : 5000,
+    graceMs: phase === 'platform-sso' ? 30000 : phase === 'backend' ? 10000 : 5000,
     stdio: ['ignore', 'inherit', 'inherit'],
     onChild: (_child, terminate) => {
       active = terminate
@@ -47,6 +47,13 @@ try {
     ['hack/build_run.py', '--', 'python3', resolve(root, 'e2e/mdm/react-auth-fixture.py'), root],
     resolve(backend),
     3600000,
+  )
+  phase = 'platform-sso'
+  await run(
+    'python3',
+    [resolve(root, 'e2e/mdm/platform-sso-fixture.py')],
+    resolve(backend),
+    3000000,
   )
 } catch (error) {
   console.error(JSON.stringify({ phase, result: 'failed', classification: error.message }))

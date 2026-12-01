@@ -35,6 +35,7 @@ export function createSession(
   let page = 0
   let selection = 0
   let disposed = false
+  let unconfirmedCookie = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let pending: Promise<void> | undefined
   let rotation: Promise<void> | undefined
@@ -104,6 +105,7 @@ export function createSession(
   }
   function accept(tenant: string, value: SessionEnvelope, expected: number) {
     assertLive(expected)
+    unconfirmedCookie = false
     generation++
     csrf = value.csrfToken
     publish({
@@ -156,8 +158,26 @@ export function createSession(
       throw error
     }
   }
+  function assertPage(boundPage: number, selected: number) {
+    if (disposed || page !== boundPage || selected !== selection)
+      throw new Error('Operation abandoned')
+  }
+  // An uncertain native response may have installed a Cookie. Explicit replacement needs its CSRF.
+  async function predecessorCsrf(tenant: string) {
+    try {
+      return (await port.check(tenant)).csrfToken
+    } catch (error) {
+      if (port.classify(error) === 'unauthenticated') return undefined
+      throw error
+    }
+  }
   async function restore(tenant: string, selected: number) {
     if (disposed || selected !== selection) throw new Error('Operation abandoned')
+    if (unconfirmedCookie) {
+      clear()
+      publish({ tenant })
+      return
+    }
     const known = state.status === 'authenticated' && state.tenant === tenant
     clear()
     publish({
@@ -182,10 +202,10 @@ export function createSession(
     }
   }
   function pauseRevalidation() {
+    page++
     if (!scope()) return
     const attempt: NonNullable<typeof validation> = {}
     validation = attempt
-    page++
     publish({ revalidating: true })
     return attempt
   }
@@ -371,14 +391,18 @@ export function createSession(
       const boundPage = page,
         selected = selection
       return serial(async () => {
-        if (page !== boundPage || selected !== selection || disposed)
-          throw new Error('Operation abandoned')
+        assertPage(boundPage, selected)
         const previousState = state
-        const previous = state.tenant === tenant ? csrf : undefined
+        let previous = state.tenant === tenant ? csrf : undefined
         clear()
         publish({ tenant, status: 'checking', logoutOutcome: 'idle' })
         const expected = generation
         try {
+          if (unconfirmedCookie) {
+            previous = await predecessorCsrf(tenant)
+            assertLive(expected)
+            assertPage(boundPage, selected)
+          }
           accept(tenant, await port.login(tenant, login, password, previous), expected)
           if (state.status === 'authenticated') await loadContext()
         } catch (error) {
@@ -398,6 +422,50 @@ export function createSession(
                   : 'anonymous',
               )
           }
+          throw error
+        }
+      })
+    },
+    loginExternal(
+      tenant: string,
+      signal: AbortSignal,
+      begin: () => Promise<{
+        expiresAt: number
+        complete(): Promise<{ sessionId: string; principalId: string }>
+      }>,
+    ) {
+      const boundPage = page,
+        selected = selection
+      return serial(async () => {
+        assertPage(boundPage, selected)
+        signal.throwIfAborted()
+        clear()
+        publish({ tenant, status: 'checking', logoutOutcome: 'idle' })
+        const expected = generation
+        const current = () => {
+          assertLive(expected)
+          assertPage(boundPage, selected)
+          signal.throwIfAborted()
+        }
+        try {
+          const challenge = await begin()
+          current()
+          if (challenge.expiresAt * 1000 <= now())
+            throw new Error('Authentication challenge expired')
+          unconfirmedCookie = true
+          const result = await challenge.complete()
+          current()
+          const envelope = await port.check(tenant, signal)
+          current()
+          if (
+            result.sessionId !== envelope.session.id ||
+            result.principalId !== envelope.identity.principalId
+          )
+            throw new Error('Native authentication Cookie changed')
+          accept(tenant, envelope, expected)
+          if (state.status === 'authenticated') await loadContext()
+        } catch (error) {
+          if (expected === generation) clear()
           throw error
         }
       })
@@ -435,16 +503,17 @@ export function createSession(
       const selected = selection,
         boundPage = page
       return serial(async () => {
-        if (disposed || selected !== selection || boundPage !== page)
-          throw new Error('Operation abandoned')
+        assertPage(boundPage, selected)
         const expected = generation
-        const value = await port.beginSso(
-          tenant,
-          provider,
-          state.tenant === tenant ? csrf : undefined,
-        )
+        let previous = state.tenant === tenant ? csrf : undefined
+        if (unconfirmedCookie) {
+          previous = await predecessorCsrf(tenant)
+          assertLive(expected)
+          assertPage(boundPage, selected)
+        }
+        const value = await port.beginSso(tenant, provider, previous)
         assertLive(expected)
-        if (boundPage !== page) throw new Error('Operation abandoned')
+        assertPage(boundPage, selected)
         return value
       })
     },

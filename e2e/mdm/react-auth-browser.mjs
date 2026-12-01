@@ -387,6 +387,8 @@ try {
   await page.getByRole('heading', { name: '租户初始化', exact: true }).waitFor()
   phase = 'management-entry'
   await page.goto(`${origin.origin}/platform/login`)
+  await page.getByLabel('账户', { exact: true }).waitFor()
+  assert.equal(await page.getByText('使用本机 Platform SSO', { exact: true }).count(), 0)
   await page.getByRole('heading', { name: '欢迎回来', exact: true }).waitFor()
   await page.locator('.eyebrow').getByText('管理租户', { exact: true }).waitFor()
   assert.deepEqual(pageErrors, [])

@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { chromium } from 'playwright'
+
+const { origin, tenant, bindingId, port } = JSON.parse(readFileSync(0, 'utf8'))
+const host = new URL(origin).hostname
+const browser = await chromium.launch({
+  args: ['--no-proxy-server', '--host-resolver-rules=MAP ' + host + ' 127.0.0.1:' + port],
+})
+try {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true })
+  const page = await context.newPage()
+  page.setDefaultTimeout(12000)
+  const base = origin + '/api/v1/apple/platform-sso/' + tenant + '/browser/'
+  const session = origin + '/api/v1/identity/tenants/' + tenant + '/session'
+  const login = origin + '/tenants/' + tenant + '/login'
+  const requests = []
+  page.on('request', (request) => {
+    if (request.url().startsWith(base)) requests.push(request.url().slice(base.length))
+  })
+  await page.goto(login)
+  await page.getByText('使用本机 Platform SSO', { exact: true }).click()
+  await page.getByLabel('已知用户绑定 UUID').fill(bindingId)
+  const [begin, complete] = await Promise.all([
+    page.waitForResponse(base + 'begin'),
+    page.waitForResponse(base + 'complete'),
+    page.getByRole('button', { name: '使用本机 SSO 登录' }).click(),
+  ])
+  assert.equal(begin.status(), 200)
+  assert.deepEqual(begin.request().postDataJSON(), { bindingId })
+  const challenge = await begin.json()
+  assert.ok(challenge.id && challenge.nonce && challenge.expiresAt * 1000 > Date.now())
+  assert.equal(challenge.audience, origin + '/login')
+  const request = complete.request().postDataJSON()
+  assert.deepEqual(Object.keys(request).sort(), ['challengeId', 'nonce', 'proof'])
+  assert.ok(
+    request.challengeId === challenge.id &&
+      request.nonce === challenge.nonce &&
+      request.proof === '',
+    'unexpected completion body',
+  )
+  assert.equal(complete.status(), 401)
+  assert.deepEqual(await complete.json(), { code: 'invalid_identity' })
+  const cookies = await context.cookies(origin)
+  const challengeCookie = cookies.find((c) => c.name === '__Host-rss-psso')
+  assert.ok(
+    challengeCookie?.httpOnly && challengeCookie.secure && challengeCookie.sameSite === 'Strict',
+  )
+  assert.ok(!cookies.some((c) => c.name === '__Host-identity-session'))
+  await page.getByRole('alert').waitFor()
+  assert.equal(await page.evaluate(async (url) => (await fetch(url)).status, session), 401)
+  assert.equal(page.url(), login)
+  assert.deepEqual(requests, ['begin', 'complete'])
+  console.log(
+    'Platform SSO: enrolled binding reached begin (200), empty native proof rejected (401 invalid_identity)',
+  )
+} finally {
+  await browser.close()
+}
