@@ -113,9 +113,14 @@ function DeviceStatus({ device }: { device: string }) {
               <li key={asset.position}>
                 {asset.kind === 'status' ? '状态' : '应用'} · 注册代际 {asset.registrationEpoch} ·
                 序号 {asset.sequence} · {evidenceNames[asset.evidence]} · {utc(asset.receivedAt)} ·
-                {'health' in asset.facts
-                  ? healthStates[asset.facts.health]
-                  : reportStates[asset.facts.state]}
+                {'health' in asset.facts ? (
+                  healthStates[asset.facts.health]
+                ) : (
+                  <>
+                    {reportStates[asset.facts.state]}
+                    <ReportedSources sources={asset.facts.sources} />
+                  </>
+                )}
               </li>
             ))}
           </ul>
@@ -130,7 +135,10 @@ function DeviceStatus({ device }: { device: string }) {
             ['目标修订', configuration.data.publication?.revision ?? null],
             ['投递与应用', applicationStates[configuration.data.application]],
             ['设备自报', configuration.data.reported && reportStates[configuration.data.reported]],
-            ['证据', configuration.data.evidence && evidenceNames[configuration.data.evidence]],
+            [
+              '托管来源证据',
+              configuration.data.evidence && evidenceNames[configuration.data.evidence],
+            ],
             ['制品', configuration.data.artifact],
             ['托管配置', managedStates[configuration.data.managedState]],
             [
@@ -501,7 +509,7 @@ function DeviceReport({ observation }: { observation: Observation }) {
       rows={[
         ['接收时间', utc(receipt.receivedAt)],
         ['证据', evidenceNames[receipt.evidence]],
-        ['时效', stale ? '历史观察' : '当前观察'],
+        ['报告时效', stale ? '已超过时效窗口' : '仍在时效窗口内'],
         ...('health' in report
           ? ([
               ['组件版本', report.clientVersion],
@@ -522,9 +530,27 @@ function DeviceReport({ observation }: { observation: Observation }) {
               ['原操作', report.operationId],
               ['制品', report.artifact],
               ['配置摘要', report.digest],
+              ['设备报告的配置来源', <ReportedSources sources={report.sources} />],
               ['诊断代码', report.error ?? undefined],
             ] as const)),
       ]}
     />
+  )
+}
+
+type ApplicationReport = Extract<Observation['report'], { state: string }>
+const deliveryNames = { da: 'DA 投递', managed_mandatory: '强制托管' }
+
+function ReportedSources({ sources }: { sources: ApplicationReport['sources'] }) {
+  if (!sources.length) return <span>尚无来源观察</span>
+  return (
+    <ul>
+      {sources.map((source) => (
+        <li key={source.artifact}>
+          {deliveryNames[source.delivery]} · {managedStates[source.state]} · 制品 {source.artifact}{' '}
+          · 摘要 {source.digest}
+        </li>
+      ))}
+    </ul>
   )
 }

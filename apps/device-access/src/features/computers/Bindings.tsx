@@ -726,7 +726,9 @@ function effectRows(effect: ExecutionEffect) {
   const created = effect?.state === 'mac_account_created' ? effect : null
   const applied = effect?.state === 'applied' ? effect : null
   const mac = created ?? applied?.mac
+  const sso = applied?.mac?.platformSso
   const windows = applied?.windows
+  const recovery = windows?.kind === 'rss_factor' ? windows.recovery : undefined
   const hello =
     effect?.state === 'whfb_retired' ? effect.facts : windows?.kind === 'whfb' ? windows : null
   const role = (created ?? applied)?.role
@@ -744,12 +746,15 @@ function effectRows(effect: ExecutionEffect) {
     ['Secure Token', mac ? nativeStates[mac.secureToken] : undefined],
     ['Volume Owner', mac ? nativeStates[mac.volumeOwner] : undefined],
     ['FileVault 解锁', mac ? nativeStates[mac.filevaultUnlock] : undefined],
+    ['本机 PSSO 配置匹配', sso ? nativeStates[sso.configuration] : undefined],
+    ['本机 PSSO 设备注册', sso ? nativeStates[sso.deviceRegistered] : undefined],
+    ['本机 PSSO 用户注册', sso ? nativeStates[sso.userRegistered] : undefined],
+    ['PSSO 用户来源', sso?.userSourceId],
+    ['PSSO 用户来源代际', sso?.userSourceVersion],
     ['Windows Hello 策略', hello ? nativeStates[hello.policy] : undefined],
     ['Windows Hello 注册', hello ? nativeStates[hello.registration] : undefined],
     ['Windows Hello 硬件密钥', hello ? nativeStates[hello.hardwareKey] : undefined],
-    [
-      '设备恢复材料版本',
-      windows?.kind === 'rss_factor' ? (windows.recovery?.version ?? null) : undefined,
-    ],
+    ['设备恢复材料 UUID', recovery?.material],
+    ['设备恢复材料版本', recovery?.version],
   ] as const
 }
