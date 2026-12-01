@@ -127,6 +127,14 @@ it('keeps member acceptance separate from native effect and rejects mismatched o
   const result = await client.members('fd753049-737f-5652-b607-203b78eb5309', id, {})
   expect(result.items[0]?.state).toBe('accepted')
   expect(result.items[0]?.operations[0]?.state).toBe('queued')
+  const claimed = await createPolicyEventsAdapter(
+    fixture({
+      items: [{ ...member, operations: [{ ...member.operations[0], state: 'claimed' }] }],
+      nextCursor: null,
+    }).transport,
+    id,
+  ).members('fd753049-737f-5652-b607-203b78eb5309', id, {})
+  expect(claimed.items[0]?.operations[0]?.state).toBe('claimed')
   const wrong = {
     ...member,
     operations: [{ ...member.operations[0], reference: { kind: 'native', id: operationId } }],

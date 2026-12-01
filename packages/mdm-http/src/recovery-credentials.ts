@@ -14,7 +14,7 @@ import {
   type RecoveryCredentialsPort,
   type Subject,
 } from '@rss/mdm-recovery-credentials'
-import { boolean, enumeration, nullable, positive, text, uuid } from './decode'
+import { boolean, nullable, positive, text, uuid } from './decode'
 import { integer, requestInput } from './inventory-values'
 
 function subject(value: unknown): Subject {
@@ -146,16 +146,7 @@ function operation(value: unknown, id: string): CredentialOperation {
     inputVersion: value.inputVersion,
     deadline: integer(value.deadline),
     task: value.task.name,
-    commandStatus: enumeration(value.commandStatus, [
-      'queued',
-      'published',
-      'received',
-      'applied',
-      'rejected',
-      'timed_out',
-      'superseded',
-      'cancelled',
-    ] as const),
+    commandStatus: value.commandStatus,
     authorization: value.authorization.state,
     authorizationReason:
       value.authorization.state === 'blocked' ? value.authorization.reason : null,

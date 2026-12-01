@@ -26,6 +26,7 @@ import {
 import { SelectionGuard, usePendingSelection, useSelectionGuard } from './SelectionGuard'
 import { EndpointPicker } from './EndpointPicker'
 import { DataTable } from './DataTable'
+import { statusText } from './DevicePresentation'
 
 type EventsUseCases = ReturnType<typeof createPolicyEvents>
 export function PolicyEvents({
@@ -513,7 +514,7 @@ function EventMembers({
                           )}{' '}
                           ·{' '}
                           {typeof operation.state === 'string'
-                            ? operation.state
+                            ? statusText(locale, operation.state)
                             : 'execution' in operation.state
                               ? `${operation.state.delivery.kind} / ${operation.state.execution} / ${operation.state.cancellation}`
                               : operation.state.channels
