@@ -6,7 +6,7 @@ Identity、MDM 与 Device Access 的普通分页默认每页 100，前端最多�
 
 MDM 的宿主、部署、回退和验收入口见 [MDM 与 Identity 独立前端](docs/architecture/20260926-2544-mdm-web.md)。Identity 接入见[宿主认证 UI](docs/architecture/20260917-2368-embedded-identity.md)；独立 DA 见 [DA 接入与开发](apps/device-access/README.md)。
 
-生产 MDM 使用 React + Ant Design，位于 `apps/mdm`，使用 `pnpm dev:mdm` 和 `pnpm build:mdm`，独立依赖 `@rss/auth-core`、`@rss/auth-http`、`@rss/mdm-http`。认证与业务使用同一会话 owner 和既有 `@rss/api` HTTP executor。新入口须挂载到提供正式 Identity/MDM host 配置的同源 HTTPS 宿主；Vite loopback 开发入口本身不提供后端。镜像使用 `pnpm image:mdm --tag rss-mdm-web:my-version`。新认证和响应式界面的真实 HTTPS Chromium 验证使用 `MDM_REACT_BACKEND=/absolute/rss-mdm pnpm test:mdm:react-auth-browser`，复用后端隔离环境与构建租约，退出确认清理；该验证不证明设备实际效果。
+生产 MDM 使用 React + Ant Design，位于 `apps/mdm`，使用 `pnpm dev:mdm` 和 `pnpm build:mdm`，独立依赖 `@rss/auth-core`、`@rss/auth-http`、`@rss/mdm-http`。认证与业务使用同一会话 owner 和既有 `@rss/api` HTTP executor。新入口须挂载到提供正式 Identity/MDM host 配置的同源 HTTPS 宿主；Vite loopback 开发入口本身不提供后端。镜像使用 `pnpm image:mdm --tag rss-mdm-web:my-version`。新认证和响应式界面的真实 HTTPS Chromium 验证使用 `MDM_REACT_BACKEND=/absolute/rss-mdm pnpm test:mdm:react-auth-browser`，后端使用 `contracts/mdm/source.json` 指定的源码提交，安装 cargo-nextest 以运行已注册设备的配对夹具。退出时确认清理。macOS 系统扩展行为由真机验收。
 
 业务功能路径以 `/tenants/{tenant}` 为前缀。新 React 管理入口包括 `/authorization`（规则、授权用户组及 API Key）、`/user-profiles`（字段映射及资料投影）、`/identity`（受控账户与 Provider）。管理租户使用 `/platform/authorization`、`/platform/tenants`、`/platform/identity`。编辑单独读取详情版本；提交未知时显式查询原操作或重提同一请求，Provider/普通账户写入没有幂等回执，须显式读取比较。Key 秘密只在正式初次响应中展示，关闭、隐藏或离开会清除。
 
@@ -133,4 +133,4 @@ GitHub Actions 使用受保护的 `rss-mdm-contract` 环境。先为环境设置
 
 执行与接入的真实 HTTPS Chromium 入口为 `MDM_REACT_EXECUTION_BACKEND=/absolute/rss-mdm pnpm test:mdm:react-execution-access-browser`，复用现有隔离 PG、Identity、HTTPS、构建租约与独立清理。既有合法 DA 注册/配置前态仅用于业务验证，不证明注册协议、账户/因子本地应用或 Windows/macOS 真机效果。固定后端候选 `f70d2fc7cf5c885504f10cdafa0c7d8ff7b1f1bb` 已通过嵌入 DA 用途绑定/因子重置、企业配置保存及当前值读取、PSSO 配置读取和跨标签会话结束成功路径。正式终端目录、续页以及 MDM/Agent 详情另由设备旅程与后端真实角色 T2 覆盖；业务入口成功不代表全产品 readiness 或真机效果。
 
-Identity 的独立真实浏览器入口为 `IDENTITY_BACKEND_FIXTURE=/absolute/rss-identity pnpm test:identity:browser`，复用 joint 的隔离 HTTPS 宿主并消费当前 React 产物。MDM 的 Platform SSO 管理配置与注册状态分别读取；未登录原生 Web SSO 的后端准入前置缺口由 [#3431](https://dev.azure.com/shengming0923/rss/_workitems/edit/3431) 跟踪，当前不提供该登录入口。独立 DA 使用 `DEVICE_ACCESS_CANDIDATE=/absolute/da-candidate pnpm test:device-access:browser`，通过固定安装器、同源网关和真实 Chromium 验证会话、OIDC 与企业 RP 目录。浏览器结果与已有 HTTP joint、显式 demo、Windows/macOS 真机效果分别记录；正式后端拒绝不会回退到 mock。
+Identity 的独立真实浏览器入口为 `IDENTITY_BACKEND_FIXTURE=/absolute/rss-identity pnpm test:identity:browser`，复用 joint 的隔离 HTTPS 宿主并消费当前 React 产物。MDM 的 Platform SSO 管理配置与注册状态分别读取；业务租户登录页支持使用已注册的用户绑定发起本机 Platform SSO。系统扩展提供证明，当前页面提交会话与用户坐标后，宿主才发放正式 Identity Cookie。现有会话控制器随后在同一租户读回会话。缺少扩展时可继续使用其他登录方式。独立 DA 使用 `DEVICE_ACCESS_CANDIDATE=/absolute/da-candidate pnpm test:device-access:browser`，通过固定安装器、同源网关和真实 Chromium 验证会话、OIDC 与企业 RP 目录。浏览器结果与已有 HTTP joint、显式 demo、Windows/macOS 真机效果分别记录；正式后端拒绝不会回退到 mock。

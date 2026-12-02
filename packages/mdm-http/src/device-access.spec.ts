@@ -165,3 +165,57 @@ it('recovers only the exact original RP result and reads PSSO status independent
     'Wrong Platform',
   )
 })
+
+it('dispatches a single generated native completion with only the public challenge coordinates', async () => {
+  const { beginPlatformSso } = await import('./device-access')
+  const signal = new AbortController().signal
+  const request = vi.fn(async (o: RequestOptions<unknown>) =>
+    o.decode(
+      o.path.endsWith('/begin')
+        ? {
+            id,
+            nonce: 'nonce',
+            expiresAt: Math.floor(Date.now() / 1000) + 120,
+            audience: 'https://mdm.example.test/login',
+          }
+        : o.path.endsWith('/complete')
+          ? { sessionId: id, principalId: other }
+          : {
+              session: {
+                id,
+                issuedAt: 1,
+                idleExpiresAt: 9999999999,
+                absoluteExpiresAt: 9999999999,
+              },
+              identity: { principalId: other, hasLocalPassword: false },
+              csrfToken: 'a'.repeat(64),
+            },
+    ),
+  )
+  const challenge = await beginPlatformSso(
+    { request } as unknown as HttpTransport,
+    id,
+    other,
+    signal,
+  )
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(request.mock.calls[0]?.[0]).toMatchObject({
+    path: '/api/v1/apple/platform-sso/{tenant}/browser/begin',
+    pathParams: { tenant: id },
+    body: { bindingId: other },
+    signal,
+  })
+  const coordinates = await challenge.complete()
+  expect(coordinates).toEqual({ sessionId: id, principalId: other })
+  expect(request.mock.calls[1]?.[0]).toMatchObject({
+    path: '/api/v1/apple/platform-sso/{tenant}/browser/complete',
+    pathParams: { tenant: id },
+    body: { challengeId: id, nonce: 'nonce', proof: '' },
+  })
+  await challenge.confirm(coordinates)
+  expect(request.mock.calls[2]?.[0]).toMatchObject({
+    path: '/api/v1/apple/platform-sso/{tenant}/browser/confirm',
+    pathParams: { tenant: id },
+    body: coordinates,
+  })
+})

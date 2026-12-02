@@ -458,3 +458,158 @@ it('preserves coordinates without claiming identity confirmation when its check 
   ).rejects.toMatchObject({ identityConfirmed: false })
   expect(owner.getSnapshot().status).toBe('authenticated')
 })
+
+const nativeResult = { sessionId, principalId: principal }
+const nativeChallenge = (
+  complete = async () => nativeResult,
+  confirm: (result: typeof nativeResult) => Promise<void> = async () => undefined,
+) => ({
+  expiresAt: Math.floor(Date.now() / 1000) + 120,
+  complete,
+  confirm,
+})
+
+it('admits the live Cookie and host context for the exact native session and principal', async () => {
+  const { owner, port } = fixture()
+  const abort = new AbortController()
+  await owner.loginExternal(tenant, abort.signal, async () => nativeChallenge())
+  expect(port.check).toHaveBeenCalledWith(tenant, abort.signal)
+  expect(owner.getSnapshot()).toMatchObject({
+    status: 'authenticated',
+    tenant,
+    session: { id: sessionId },
+    identity: { principalId: principal },
+    host: { tenantId: tenant },
+  })
+})
+
+it.each(['abort', 'pagehide', 'expiry'] as const)(
+  'allows passive session restoration after %s before native dispatch',
+  async (cause) => {
+    const { owner, port } = fixture(),
+      abort = new AbortController()
+    const wait = deferred<void>(),
+      entered = deferred<void>(),
+      complete = vi.fn(async () => nativeResult)
+    const request = owner.loginExternal(tenant, abort.signal, async () => {
+      entered.resolve()
+      await wait.promise
+      return {
+        ...nativeChallenge(complete),
+        expiresAt: cause === 'expiry' ? 0 : Math.floor(Date.now() / 1000) + 120,
+      }
+    })
+    await entered.promise
+    if (cause === 'abort') abort.abort()
+    if (cause === 'pagehide') owner.pauseRevalidation()
+    const restore = owner.check(tenant)
+    const rejection = expect(request).rejects.toThrow()
+    wait.resolve()
+    await rejection
+    await restore
+    expect(complete).not.toHaveBeenCalled()
+    expect(port.check).toHaveBeenCalledTimes(1)
+    expect(owner.getSnapshot().status).toBe('authenticated')
+  },
+)
+
+it.each(['abort', 'pagehide', 'unknown', 'session', 'principal', 'read-cancel'] as const)(
+  'holds an unconfirmed Cookie after final dispatch (%s) and signs explicit replacement with its CSRF',
+  async (cause) => {
+    const { owner, port } = fixture(),
+      abort = new AbortController(),
+      entered = deferred<void>(),
+      wait = deferred<void>()
+    const read = deferred<void>(),
+      reading = deferred<void>()
+    if (cause === 'read-cancel')
+      vi.mocked(port.check).mockImplementationOnce(async () => {
+        reading.resolve()
+        await read.promise
+        return envelope()
+      })
+    const complete = vi.fn(async () => ({
+      sessionId: cause === 'session' ? other : sessionId,
+      principalId: cause === 'principal' ? other : principal,
+    }))
+    const confirm = vi.fn(async () => {
+      entered.resolve()
+      await wait.promise
+      if (cause === 'unknown') throw Error('unknown confirmation')
+    })
+    const request = owner.loginExternal(tenant, abort.signal, async () =>
+      nativeChallenge(complete, confirm),
+    )
+    await entered.promise
+    const rejection = expect(request).rejects.toThrow()
+    if (cause === 'pagehide') owner.pauseRevalidation()
+    if (cause === 'abort') abort.abort()
+    const restore = owner.check(tenant)
+    wait.resolve()
+    if (cause === 'read-cancel') {
+      await reading.promise
+      abort.abort()
+      read.resolve()
+    }
+    await rejection
+    await restore
+    expect(complete).toHaveBeenCalledOnce()
+    expect(owner.getSnapshot().status).toBe('anonymous')
+    expect(port.context).not.toHaveBeenCalled()
+    vi.mocked(port.check).mockResolvedValue(envelope('c'))
+    await owner.login(tenant, 'user', 'fresh password')
+    expect(port.login).toHaveBeenCalledWith(tenant, 'user', 'fresh password', 'c'.repeat(64))
+    expect(owner.getSnapshot().status).toBe('authenticated')
+  },
+)
+
+it('recovers only predecessor CSRF for an explicit SSO start and cancels a stale replacement read', async () => {
+  const { owner, port } = fixture()
+  await expect(
+    owner.loginExternal(tenant, new AbortController().signal, async () =>
+      nativeChallenge(undefined, async () => {
+        throw Error('unknown')
+      }),
+    ),
+  ).rejects.toThrow()
+  await owner.beginSso(tenant, 'provider')
+  expect(port.beginSso).toHaveBeenCalledWith(tenant, 'provider', 'a'.repeat(64))
+  expect(owner.getSnapshot().status).toBe('anonymous')
+  const wait = deferred<SessionEnvelope>(),
+    entered = deferred<void>()
+  vi.mocked(port.check).mockImplementationOnce(async () => {
+    entered.resolve()
+    return wait.promise
+  })
+  const replacement = owner.login(tenant, 'user', 'new password')
+  await entered.promise
+  const switched = owner.switchTenant(other)
+  const rejection = expect(replacement).rejects.toThrow('abandoned')
+  wait.resolve(envelope())
+  await rejection
+  await switched
+  expect(port.login).not.toHaveBeenCalled()
+  vi.mocked(port.check).mockRejectedValueOnce('401')
+  await owner.login(other, 'user', 'fresh')
+  expect(port.login).toHaveBeenCalledWith(other, 'user', 'fresh', undefined)
+})
+
+it('never activates a native proposal after the original page leaves', async () => {
+  const { owner, port } = fixture()
+  const entered = deferred<void>(),
+    proof = deferred<typeof nativeResult>()
+  const confirm = vi.fn()
+  const login = owner.loginExternal(tenant, new AbortController().signal, async () =>
+    nativeChallenge(async () => {
+      entered.resolve()
+      return proof.promise
+    }, confirm),
+  )
+  await entered.promise
+  owner.pauseRevalidation()
+  const rejected = expect(login).rejects.toThrow()
+  proof.resolve(nativeResult)
+  await rejected
+  expect(confirm).not.toHaveBeenCalled()
+  expect(port.context).not.toHaveBeenCalled()
+})

@@ -60,9 +60,12 @@ const zh = {
   retry: '重新读取会话',
   unavailableHint: '连接或会话结果未确认。请重新读取后再操作。',
   invalidated: '会话已过期或失效，请重新登录。',
+  nativeUnconfirmed: '本机登录未确认。请使用密码或此页提供的其他登录方式重新登录。',
   unknown: '操作结果未确认。请读取当前状态，勿重复提交。',
   rejected: '请求未完成，请检查账户、权限或当前状态。',
   invalid_credential: '账户或密码不正确。',
+  invalid_identity:
+    '身份验证未通过。使用本机 SSO 时，请检查已注册的扩展和用户绑定，或选择其他登录方式。',
   insufficient_privilege: '当前账户没有此操作权限。',
   reauthentication_required: '请先重新认证，再显式提交原操作。',
   reauthentication_failed: '认证未通过，请检查密码后重试。',
@@ -169,9 +172,13 @@ const en: Messages = {
   unavailableHint:
     'The connection or session result is unconfirmed. Read the session before continuing.',
   invalidated: 'Your session expired or was invalidated. Sign in again.',
+  nativeUnconfirmed:
+    'Native sign-in could not be confirmed. Sign in with your password or another method offered on this page.',
   unknown: 'The operation result is unconfirmed. Read current state before submitting again.',
   rejected: 'The request was not completed. Check your account, permissions and current state.',
   invalid_credential: 'Incorrect account or password.',
+  invalid_identity:
+    'Identity verification failed. For native SSO, check the registered extension and user binding, or choose another sign-in method.',
   insufficient_privilege: 'Your account cannot perform this operation.',
   reauthentication_required: 'Reauthenticate, then explicitly submit the original operation.',
   reauthentication_failed: 'Authentication failed. Check your password and try again.',
